@@ -2,7 +2,7 @@
 
 [English](README.en.md) · [打开网站](https://gravity-watch-face.xiaosang.cc/) · [GitHub](https://github.com/holynova/gravity-watch-face)
 
-转动手机，18 套物理场景即刻响应重力倾斜：球场、金库、灯泡、骰子、冰块与瓷球之外，新增高弹力超级弹力球、揉皱纸球、原木圆球、天然石球与轻重对比鲜明的「纸木石混合」。
+转动手机，12 套精选物理场景即刻响应真实三维重力倾斜与动态光照：涵盖球场、钻石、金条、中式麻将桌与白骰、真实折射威士忌冰块、玻璃弹珠、青花瓷球、氦气气球、超级弹力球与「纸木石混合」。
 
 <img src="assets/screenshot.png" width="360" alt="手机上的重力互动场景">
 

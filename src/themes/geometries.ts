@@ -326,16 +326,16 @@ export function createBalloonParts(radius: number): {
 }
 
 /**
- * Builds a C1-smooth chamfered casino die preserving 6 face material groups (+X,-X,+Y,-Y,+Z,-Z)
+ * Builds a C1-smooth chamfered Mahjong/casino die preserving 6 face material groups (+X,-X,+Y,-Y,+Z,-Z)
  * with continuous Minkowski bevels across edges and corners.
  */
 export function createCasinoDiceGeometry(edge: number): THREE.BufferGeometry {
-  const segs = 6;
+  const segs = 10;
   const geo = new THREE.BoxGeometry(edge, edge, edge, segs, segs, segs);
   const pos = geo.attributes.position;
   const norm = geo.attributes.normal;
   const half = edge * 0.5;
-  const bevel = edge * 0.17;
+  const bevel = edge * 0.165;
   const inner = Math.max(0.001, half - bevel);
 
   for (let i = 0; i < pos.count; i++) {
@@ -366,19 +366,23 @@ export function createCasinoDiceGeometry(edge: number): THREE.BufferGeometry {
 }
 
 /**
- * Builds a rounded, organically undulating crystal cocktail ice cube.
+ * Builds a high-resolution, organically melted crystal cocktail ice cube with
+ * rounded edges, subtle concave meniscus faces (acting as real refractive lenses),
+ * and gentle melt undulations unique per variant.
  */
-export function createIceCubeGeometry(edge: number): THREE.BufferGeometry {
-  const segs = 6;
-  const geo = new THREE.BoxGeometry(edge, edge * 0.92, edge, segs, segs, segs);
+export function createIceCubeGeometry(edge: number, variant = 0): THREE.BufferGeometry {
+  const segs = 14;
+  const aspectY = variant === 1 ? 0.9 : variant === 2 ? 0.96 : 0.93;
+  const geo = new THREE.BoxGeometry(edge, edge * aspectY, edge, segs, segs, segs);
   const pos = geo.attributes.position;
   const hx = edge * 0.5;
-  const hy = edge * 0.46;
+  const hy = edge * aspectY * 0.5;
   const hz = edge * 0.5;
-  const bevel = edge * 0.2;
-  const ix = hx - bevel;
-  const iy = hy - bevel;
-  const iz = hz - bevel;
+  const bevel = edge * (0.155 + variant * 0.012);
+  const ix = Math.max(0.001, hx - bevel);
+  const iy = Math.max(0.001, hy - bevel);
+  const iz = Math.max(0.001, hz - bevel);
+  const phase = variant * 2.17 + 0.5;
 
   for (let i = 0; i < pos.count; i++) {
     const x = pos.getX(i);
@@ -397,12 +401,105 @@ export function createIceCubeGeometry(edge: number): THREE.BufferGeometry {
     const ny = dy / len;
     const nz = dz / len;
 
-    const melt = Math.sin((x + y) * 14) * Math.cos((y - z) * 12) * edge * 0.025;
-    const r = bevel + melt;
+    // Gentle optical meniscus dish on flat crystal faces (preserves crisp flat-cut ice silhouette)
+    const uX = x / hx;
+    const uY = y / hy;
+    const uZ = z / hz;
+    const faceFlatness = Math.max(Math.abs(nx), Math.abs(ny), Math.abs(nz));
+    const centerProximity = Math.max(
+      0,
+      1 - (uX * uX + uY * uY + uZ * uZ - 1.0) * 0.9,
+    );
+    const meniscusDip = -Math.pow(faceFlatness, 4) * centerProximity * edge * 0.015;
+
+    // Subtle organic melt wave along edges and faces without pillowy distortion
+    const sx = uX * 2.6 + phase;
+    const sy = uY * 2.5 - phase * 0.7;
+    const sz = uZ * 2.8 + phase * 1.3;
+    const meltWave =
+      (Math.sin(sx + sy) * Math.cos(sy - sz) * 0.65 +
+        Math.sin(sx * 1.8 - sz * 1.6) * 0.35) *
+      edge *
+      0.011;
+
+    const r = bevel + meniscusDip + meltWave;
     pos.setXYZ(i, cx + nx * r, cy + ny * r, cz + nz * r);
   }
 
   pos.needsUpdate = true;
+  geo.computeVertexNormals();
+  geo.computeBoundingSphere();
+  return geo;
+}
+
+/**
+ * Builds delicate microscopic trapped air bubbles & wispy internal fracture facets
+ * suspended inside the center ~30% of a clear ice cube.
+ */
+export function createIceInclusionsGeometry(edge: number, variant = 0): THREE.BufferGeometry {
+  const positions: number[] = [];
+  let s = (7919 + variant * 1301) | 0;
+  const rand = () => {
+    s = (s * 1664525 + 1013904223) | 0;
+    return (s >>> 0) / 4294967296;
+  };
+
+  // 1) Two paper-thin internal cleavage/fracture micro-planes catching grazing light
+  for (let p = 0; p < 2; p++) {
+    const cx = (rand() - 0.5) * edge * 0.16;
+    const cy = (rand() - 0.5) * edge * 0.14;
+    const cz = (rand() - 0.5) * edge * 0.16;
+    const rx = edge * (0.12 + rand() * 0.1);
+    const ry = edge * (0.09 + rand() * 0.08);
+    const a1 = rand() * Math.PI * 2;
+    const a2 = rand() * Math.PI;
+    const ux = Math.cos(a1) * rx;
+    const uy = Math.sin(a1) * Math.cos(a2) * rx;
+    const uz = Math.sin(a1) * Math.sin(a2) * rx;
+    const vx = -Math.sin(a1) * ry;
+    const vy = Math.cos(a1) * Math.cos(a2) * ry;
+    const vz = Math.cos(a1) * Math.sin(a2) * ry;
+
+    const p0: Vec3Tuple = [cx - ux * 0.8 - vx * 0.5, cy - uy * 0.8 - vy * 0.5, cz - uz * 0.8 - vz * 0.5];
+    const p1: Vec3Tuple = [cx + ux * 0.9 - vx * 0.3, cy + uy * 0.9 - vy * 0.3, cz + uz * 0.9 - vz * 0.3];
+    const p2: Vec3Tuple = [cx + ux * 0.2 + vx * 0.9, cy + uy * 0.2 + vy * 0.9, cz + uz * 0.2 + vz * 0.9];
+    const p3: Vec3Tuple = [cx - ux * 0.6 + vx * 0.6, cy - uy * 0.6 + vy * 0.6, cz - uz * 0.6 + vz * 0.6];
+    positions.push(...p0, ...p1, ...p2, ...p0, ...p2, ...p3);
+  }
+
+  // 2) Cluster of tiny suspended frozen air micro-bubbles (mini octahedra)
+  const bubbleCount = 12;
+  for (let b = 0; b < bubbleCount; b++) {
+    const rad = Math.pow(rand(), 1.4) * edge * 0.24;
+    const th = rand() * Math.PI * 2;
+    const ph = Math.acos(2 * rand() - 1);
+    const bx = Math.sin(ph) * Math.cos(th) * rad;
+    const by = Math.cos(ph) * rad * 0.85;
+    const bz = Math.sin(ph) * Math.sin(th) * rad;
+    const br = edge * (0.011 + rand() * 0.016);
+    const stretch = 1.0 + rand() * 0.9; // Elongated frozen air-needle bubbles
+
+    const top: Vec3Tuple = [bx, by + br * stretch, bz];
+    const bot: Vec3Tuple = [bx, by - br * stretch, bz];
+    const xp: Vec3Tuple = [bx + br, by, bz];
+    const xm: Vec3Tuple = [bx - br, by, bz];
+    const zp: Vec3Tuple = [bx, by, bz + br];
+    const zm: Vec3Tuple = [bx, by, bz - br];
+
+    positions.push(
+      ...top, ...zp, ...xp,
+      ...top, ...xp, ...zm,
+      ...top, ...zm, ...xm,
+      ...top, ...xm, ...zp,
+      ...bot, ...xp, ...zp,
+      ...bot, ...zm, ...xp,
+      ...bot, ...xm, ...zm,
+      ...bot, ...zp, ...xm,
+    );
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
   geo.computeVertexNormals();
   geo.computeBoundingSphere();
   return geo;

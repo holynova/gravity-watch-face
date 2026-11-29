@@ -42,12 +42,12 @@ const THEME_ICONS: Record<ThemeId, string> = {
     <path d="M12 17c-.9 1.6 1 2.4 0 4.5" fill="none" stroke="#f0d9a0" stroke-width="1.4" stroke-linecap="round"/>
   </svg>`,
   dice: `<svg viewBox="0 0 24 24" aria-hidden="true">
-    <rect x="4" y="4" width="16" height="16" rx="3.5" fill="#c2182b" stroke="#750916" stroke-width="1.2"/>
-    <circle cx="8.5" cy="8.5" r="1.45" fill="#faf4e8"/>
-    <circle cx="15.5" cy="8.5" r="1.45" fill="#faf4e8"/>
-    <circle cx="12" cy="12" r="1.45" fill="#faf4e8"/>
-    <circle cx="8.5" cy="15.5" r="1.45" fill="#faf4e8"/>
-    <circle cx="15.5" cy="15.5" r="1.45" fill="#faf4e8"/>
+    <rect x="3.8" y="3.8" width="16.4" height="16.4" rx="3.6" fill="#f7f4ec" stroke="#b8b0a0" stroke-width="1.2"/>
+    <circle cx="8.4" cy="8.4" r="1.4" fill="#181c24"/>
+    <circle cx="15.6" cy="8.4" r="1.4" fill="#181c24"/>
+    <circle cx="12" cy="12" r="1.75" fill="#c91e28"/>
+    <circle cx="8.4" cy="15.6" r="1.4" fill="#181c24"/>
+    <circle cx="15.6" cy="15.6" r="1.4" fill="#181c24"/>
   </svg>`,
   marbles: `<svg viewBox="0 0 24 24" aria-hidden="true">
     <circle cx="12" cy="12" r="9.5" fill="#a8d8fc" stroke="#2c7ec4" stroke-width="1.2"/>
@@ -55,9 +55,10 @@ const THEME_ICONS: Record<ThemeId, string> = {
     <circle cx="8.5" cy="8" r="1.6" fill="#ffffff" opacity="0.85"/>
   </svg>`,
   ice: `<svg viewBox="0 0 24 24" aria-hidden="true">
-    <polygon points="12,3.5 19.5,7.8 19.5,16.2 12,20.5 4.5,16.2 4.5,7.8" fill="#bce8ff" fill-opacity="0.85" stroke="#62b2e0" stroke-width="1.2" stroke-linejoin="round"/>
-    <polyline points="4.5,7.8 12,12 19.5,7.8" fill="none" stroke="#ffffff" stroke-width="1.2" stroke-linecap="round"/>
-    <line x1="12" y1="12" x2="12" y2="20.5" stroke="#ffffff" stroke-width="1.1"/>
+    <polygon points="12,3.5 19.5,7.8 19.5,16.2 12,20.5 4.5,16.2 4.5,7.8" fill="#529ec7" fill-opacity="0.34" stroke="#8ad8ff" stroke-width="1.25" stroke-linejoin="round"/>
+    <polygon points="12,3.5 19.5,7.8 12,12 4.5,7.8" fill="#bcecff" fill-opacity="0.4"/>
+    <polyline points="4.5,7.8 12,12 19.5,7.8" fill="none" stroke="#e4f7ff" stroke-width="1.15" stroke-linecap="round"/>
+    <line x1="12" y1="12" x2="12" y2="20.5" stroke="#c8efff" stroke-width="1.05"/>
   </svg>`,
   jelly: `<svg viewBox="0 0 24 24" aria-hidden="true">
     <ellipse cx="12" cy="13" rx="9" ry="7.6" fill="#ff528f" stroke="#d42667" stroke-width="1.1"/>

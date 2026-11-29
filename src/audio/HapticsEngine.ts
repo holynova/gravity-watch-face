@@ -379,6 +379,8 @@ export class HapticsEngine {
   private vibrate(pattern: number | number[], allowIosTaptic = false): void {
     if (!this.enabled) return;
     if (this.hasVibrate) {
+      const ua = (navigator as Navigator & { userActivation?: { hasBeenActive: boolean } }).userActivation;
+      if (ua && !ua.hasBeenActive) return;
       try {
         navigator.vibrate(pattern);
       } catch {

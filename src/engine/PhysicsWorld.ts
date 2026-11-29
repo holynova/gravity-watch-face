@@ -43,14 +43,20 @@ interface PendingImpact {
 }
 
 const MAX_ACTIVE_SHARDS = 28;
+const TMP_LOCAL_UP = new CANNON.Vec3(0, 1, 0);
+const TMP_WORLD_UP = new CANNON.Vec3();
+const TMP_TORQUE = new CANNON.Vec3();
+const TMP_TARGET_UP = new CANNON.Vec3();
 
 export class PhysicsWorld {
   readonly world: CANNON.World;
   readonly bodies: CANNON.Body[] = [];
   readonly meta: BodyMeta[] = [];
 
-  private readonly defaultMat: CANNON.Material;
-  private contactMat: CANNON.ContactMaterial;
+  private readonly itemMat: CANNON.Material;
+  private readonly floorMat: CANNON.Material;
+  private readonly itemItemContact: CANNON.ContactMaterial;
+  private readonly itemFloorContact: CANNON.ContactMaterial;
   private readonly walls: {
     back: CANNON.Body;
     front: CANNON.Body;
@@ -93,26 +99,39 @@ export class PhysicsWorld {
     this.lifecycle = lifecycle;
 
     this.world = new CANNON.World({
-      gravity: new CANNON.Vec3(0, -42, -6.5),
+      gravity: new CANNON.Vec3(0, -28.0, -22.5),
     });
     this.world.broadphase = new CANNON.SAPBroadphase(this.world);
     this.world.allowSleep = false;
-    (this.world.solver as CANNON.GSSolver).iterations = 10;
+    (this.world.solver as CANNON.GSSolver).iterations = 16;
 
-    this.defaultMat = new CANNON.Material('item');
-    this.contactMat = new CANNON.ContactMaterial(this.defaultMat, this.defaultMat, {
+    this.itemMat = new CANNON.Material('item');
+    this.floorMat = new CANNON.Material('floor');
+
+    this.itemItemContact = new CANNON.ContactMaterial(this.itemMat, this.itemMat, {
       friction: 0.2,
-      restitution: 0.42,
-      contactEquationStiffness: 1e7,
-      contactEquationRelaxation: 3,
+      restitution: 0.45,
+      contactEquationStiffness: 5e7,
+      contactEquationRelaxation: 3.5,
+      frictionEquationStiffness: 2e7,
+      frictionEquationRelaxation: 3.5,
     });
-    this.world.addContactMaterial(this.contactMat);
-    this.world.defaultContactMaterial = this.contactMat;
+    this.itemFloorContact = new CANNON.ContactMaterial(this.itemMat, this.floorMat, {
+      friction: 0.35,
+      restitution: 0.3,
+      contactEquationStiffness: 5e7,
+      contactEquationRelaxation: 3.5,
+      frictionEquationStiffness: 2e7,
+      frictionEquationRelaxation: 3.5,
+    });
+    this.world.addContactMaterial(this.itemItemContact);
+    this.world.addContactMaterial(this.itemFloorContact);
+    this.world.defaultContactMaterial = this.itemItemContact;
 
     const makeWall = () =>
       new CANNON.Body({
         mass: 0,
-        material: this.defaultMat,
+        material: this.floorMat,
         shape: new CANNON.Plane(),
       });
 
@@ -140,7 +159,7 @@ export class PhysicsWorld {
     this.pointerBody = new CANNON.Body({
       type: CANNON.Body.KINEMATIC,
       mass: 0,
-      material: this.defaultMat,
+      material: this.itemMat,
       shape: new CANNON.Sphere(0.45),
       collisionResponse: false,
       position: new CANNON.Vec3(0, 0, 100),
@@ -193,7 +212,7 @@ export class PhysicsWorld {
 
       const impact = Math.abs(evt.contact.getImpactVelocityAlongNormal());
       if (this.activeTheme?.squashStretch && meta.role === 'intact' && impact > 1.0) {
-        meta.squash = Math.min(1.0, Math.max(meta.squash, impact / 12.0));
+        meta.squash = Math.min(1.0, Math.max(meta.squash, impact / 11.0));
       }
 
       if (this.activeTheme?.fragile && meta.role === 'intact' && performance.now() >= this.spawnGraceUntilMs) {
@@ -206,7 +225,7 @@ export class PhysicsWorld {
       if (!this.onCollision) return;
       const now = performance.now();
       if (now - this.lastImpactEmitMs < 34) return;
-      if (impact > 1.25) {
+      if (impact > 1.15) {
         this.lastImpactEmitMs = now;
         this.onCollision({
           speed: impact,
@@ -253,37 +272,40 @@ export class PhysicsWorld {
       materialTag = order[index % 3];
       if (materialTag === 'paper') {
         bodyMass = 0.14;
-        linDamp = 0.14;
-        angDamp = 0.18;
+        linDamp = 0.08;
+        angDamp = 0.12;
       } else if (materialTag === 'wood') {
         bodyMass = 0.78;
-        linDamp = 0.022;
-        angDamp = 0.045;
+        linDamp = 0.01;
+        angDamp = 0.025;
       } else {
         bodyMass = 3.4;
-        linDamp = 0.018;
-        angDamp = 0.05;
+        linDamp = 0.008;
+        angDamp = 0.024;
       }
     }
 
     if (theme.id === 'bearings') {
       const isLarge = index % 4 === 0;
       scale = isLarge ? 1.26 : 0.68;
-      massMul = isLarge ? 2.1 : 0.48;
+      massMul = isLarge ? 2.0 : 0.32;
     } else if (theme.shapeKind === 'diamond') {
       scale = 0.84 + ((index * 7) % 5) * 0.08;
-      massMul = scale;
+      massMul = scale * scale * scale;
     } else if (theme.shapeKind === 'ingot') {
       scale = 0.94 + (index % 3) * 0.05;
-      massMul = scale;
+      massMul = scale * scale * scale;
+    } else if (theme.shapeKind === 'ice') {
+      scale = 0.93 + ((index * 5) % 4) * 0.045;
+      massMul = scale * scale * scale;
     } else {
       scale = 0.97 + (index % 3) * 0.025;
-      massMul = scale;
+      massMul = scale * scale * scale;
     }
 
     const body = new CANNON.Body({
       mass: bodyMass * massMul,
-      material: this.defaultMat,
+      material: this.itemMat,
       linearDamping: linDamp,
       angularDamping: angDamp,
       position: new CANNON.Vec3(posX, posY, posZ),
@@ -337,9 +359,9 @@ export class PhysicsWorld {
       (index * 0.41) % (Math.PI * 2),
     );
     body.angularVelocity.set(
-      Math.sin(index * 3.1) * 1.4,
-      Math.cos(index * 2.7) * 1.4,
-      Math.sin(index * 4.9) * 1.4,
+      Math.sin(index * 3.1) * 1.1,
+      Math.cos(index * 2.7) * 1.1,
+      Math.sin(index * 4.9) * 1.1,
     );
 
     const variantCount = theme.variantCount ?? 1;
@@ -372,8 +394,10 @@ export class PhysicsWorld {
     this.pendingImpacts.length = 0;
 
     this.activeTheme = theme;
-    this.contactMat.friction = theme.friction;
-    this.contactMat.restitution = theme.restitution;
+    this.itemItemContact.friction = theme.friction;
+    this.itemItemContact.restitution = theme.restitution;
+    this.itemFloorContact.friction = theme.floorFriction;
+    this.itemFloorContact.restitution = theme.floorRestitution;
 
     const fullW = this.bounds.halfW * 2;
     const fullH = this.bounds.halfH * 2;
@@ -401,7 +425,7 @@ export class PhysicsWorld {
       const startX = -usableW * 0.45 + ((col + 0.5) / cols) * usableW * 0.9 + jitterX;
       const baseRowY = -usableH * 0.42 + ((row + 0.5) / Math.ceil(count / cols)) * usableH * 0.72;
       const startY = (buoyant ? -baseRowY : baseRowY) + jitterY;
-      const startZ = ((i % 3) - 1) * Math.min(0.32, this.bounds.depth * 0.14);
+      const startZ = ((i % 3) - 1) * Math.min(0.28, this.bounds.depth * 0.14);
 
       this.createIntactItem(theme, i, baseSize, startX, startY, startZ);
     }
@@ -438,15 +462,14 @@ export class PhysicsWorld {
 
     const nowMs = performance.now();
 
-    // Preserve intact E27 brass screw cap rolling freely after bulb glass breaks
     if (fragile.keepCap) {
       const capOffset = new CANNON.Vec3(0, -r * 0.82, 0);
       q.vmult(capOffset, capOffset);
       const capBody = new CANNON.Body({
         mass: theme.mass * 0.45,
-        material: this.defaultMat,
-        linearDamping: 0.04,
-        angularDamping: 0.08,
+        material: this.itemMat,
+        linearDamping: 0.02,
+        angularDamping: 0.05,
         position: new CANNON.Vec3(pos.x + capOffset.x, pos.y + capOffset.y, pos.z + capOffset.z),
       });
       capBody.addShape(new CANNON.Sphere(r * 0.44));
@@ -488,9 +511,9 @@ export class PhysicsWorld {
 
       const sBody = new CANNON.Body({
         mass: theme.mass * (fragile.shardKind === 'confetti' ? 0.06 : 0.14),
-        material: this.defaultMat,
-        linearDamping: fragile.shardKind === 'confetti' ? 0.18 : 0.03,
-        angularDamping: fragile.shardKind === 'confetti' ? 0.12 : 0.04,
+        material: this.itemMat,
+        linearDamping: fragile.shardKind === 'confetti' ? 0.16 : 0.02,
+        angularDamping: fragile.shardKind === 'confetti' ? 0.1 : 0.03,
         position: new CANNON.Vec3(
           pos.x + Math.cos(ang) * radial,
           pos.y + Math.sin(ang) * radial,
@@ -498,16 +521,16 @@ export class PhysicsWorld {
         ),
       });
       sBody.addShape(new CANNON.Sphere(shardR));
-      const burst = fragile.shardKind === 'confetti' ? 6.5 : 5.2;
+      const burst = fragile.shardKind === 'confetti' ? 6.0 : 4.8;
       sBody.velocity.set(
-        vel.x * 0.35 + Math.cos(ang) * (burst + Math.random() * 3.5),
-        vel.y * 0.35 + Math.sin(ang) * (burst + Math.random() * 3.5),
-        vel.z * 0.25 + (Math.random() * 3.2 - 0.8),
+        vel.x * 0.35 + Math.cos(ang) * (burst + Math.random() * 3.2),
+        vel.y * 0.35 + Math.sin(ang) * (burst + Math.random() * 3.2),
+        vel.z * 0.25 + (Math.random() * 2.8 - 0.6),
       );
       sBody.angularVelocity.set(
-        (Math.random() - 0.5) * 20,
-        (Math.random() - 0.5) * 20,
-        (Math.random() - 0.5) * 20,
+        (Math.random() - 0.5) * 18,
+        (Math.random() - 0.5) * 18,
+        (Math.random() - 0.5) * 18,
       );
 
       const sMeta: BodyMeta = {
@@ -537,7 +560,6 @@ export class PhysicsWorld {
     const fragile = theme?.fragile;
 
     if (fragile && theme && this.pendingImpacts.length > 0) {
-      // Deduplicate strongest impact per body in this frame
       const maxByBody = new Map<number, number>();
       for (const item of this.pendingImpacts) {
         const prev = maxByBody.get(item.bodyId) ?? 0;
@@ -569,7 +591,6 @@ export class PhysicsWorld {
       this.pendingImpacts.length = 0;
     }
 
-    // Expire old debris shards smoothly
     const expiredIds: number[] = [];
     for (const m of this.meta) {
       if (m.ttlMs !== undefined && nowMs - m.createdAtMs >= m.ttlMs) {
@@ -580,7 +601,6 @@ export class PhysicsWorld {
       this.removeBodyById(id);
     }
 
-    // Gentle auto-replenishment when intact items drop below 55%
     if (theme && theme.fragile) {
       let intactCount = 0;
       for (const m of this.meta) {
@@ -657,15 +677,15 @@ export class PhysicsWorld {
     const scale = 0.65 + mult * 0.35;
     for (let i = 0; i < this.bodies.length; i++) {
       const b = this.bodies[i];
-      const rx = (Math.random() - 0.5) * 14 * strength * scale;
-      const ry = (Math.random() - 0.35) * 15 * strength * scale;
-      const rz = (Math.random() * 5.5 + 2.0) * strength;
+      const rx = (Math.random() - 0.5) * 12.5 * strength * scale;
+      const ry = (Math.random() - 0.35) * 13.5 * strength * scale;
+      const rz = (Math.random() * 5.0 + 2.2) * strength;
       b.velocity.x += rx;
       b.velocity.y += ry;
       b.velocity.z += rz;
-      b.angularVelocity.x += (Math.random() - 0.5) * 12 * strength;
-      b.angularVelocity.y += (Math.random() - 0.5) * 12 * strength;
-      b.angularVelocity.z += (Math.random() - 0.5) * 12 * strength;
+      b.angularVelocity.x += (Math.random() - 0.5) * 11 * strength;
+      b.angularVelocity.y += (Math.random() - 0.5) * 11 * strength;
+      b.angularVelocity.z += (Math.random() - 0.5) * 11 * strength;
     }
   }
 
@@ -685,8 +705,8 @@ export class PhysicsWorld {
       this.pointerBody.position.copy(nextPos);
       this.pointerBody.velocity.set(0, 0, 0);
     } else {
-      const vx = Math.max(-22, Math.min(22, (nextPos.x - this.lastPointerPos.x) * 45));
-      const vy = Math.max(-22, Math.min(22, (nextPos.y - this.lastPointerPos.y) * 45));
+      const vx = Math.max(-20, Math.min(20, (nextPos.x - this.lastPointerPos.x) * 42));
+      const vy = Math.max(-20, Math.min(20, (nextPos.y - this.lastPointerPos.y) * 42));
       this.pointerBody.position.copy(nextPos);
       this.pointerBody.velocity.set(vx, vy, 0);
     }
@@ -727,6 +747,93 @@ export class PhysicsWorld {
     return { intact, shards, cracked };
   }
 
+  private applyRealisticForces(dt: number): void {
+    const theme = this.activeTheme;
+    if (!theme) return;
+
+    const floorZ = -this.bounds.depth * 0.5;
+    const normalAcc = Math.max(0, -this.world.gravity.z);
+    const muRollBase = theme.rollingResistance;
+    const airDragBase = theme.airDrag;
+    const buoyancyTorque = theme.buoyancyTorque ?? 0;
+
+    // For buoyant balloons, compute direction pointing along buoyancy (which is the active world gravity direction)
+    if (buoyancyTorque > 0) {
+      const gLen = this.world.gravity.length();
+      if (gLen > 0.1) {
+        TMP_TARGET_UP.set(
+          this.world.gravity.x / gLen,
+          this.world.gravity.y / gLen,
+          this.world.gravity.z / gLen,
+        );
+      } else {
+        TMP_TARGET_UP.set(0, 1, 0);
+      }
+    }
+
+    for (let i = 0; i < this.bodies.length; i++) {
+      const b = this.bodies[i];
+      const m = this.meta[i];
+      if (b.mass <= 0) continue;
+
+      // 1) Quadratic aerodynamic drag: F_d = -c_d * |v| * v (physical Reynolds-regime drag)
+      let airDrag = airDragBase;
+      if (m.materialTag === 'paper') airDrag = 0.34;
+      else if (m.materialTag === 'wood') airDrag = 0.012;
+      else if (m.materialTag === 'stone') airDrag = 0.003;
+
+      if (airDrag > 0.0005) {
+        const vx = b.velocity.x;
+        const vy = b.velocity.y;
+        const vz = b.velocity.z;
+        const spd = Math.hypot(vx, vy, vz);
+        if (spd > 0.01) {
+          // Clamp drag factor so explicit force never overshoots velocity in a single step
+          const k = Math.min(b.mass / (dt * 2.5), airDrag * b.mass * spd);
+          b.force.x -= vx * k;
+          b.force.y -= vy * k;
+          b.force.z -= vz * k;
+        }
+      }
+
+      // 2) Physically-modeled surface rolling resistance when in contact with floor
+      if (muRollBase > 0 && normalAcc > 0.2) {
+        const distAboveFloor = b.position.z - m.halfExtents[2] - floorZ;
+        if (distAboveFloor < 0.09) {
+          let muRoll = muRollBase;
+          if (m.materialTag === 'paper') muRoll = 0.14;
+          else if (m.materialTag === 'wood') muRoll = 0.045;
+          else if (m.materialTag === 'stone') muRoll = 0.055;
+
+          const wx = b.angularVelocity.x;
+          const wy = b.angularVelocity.y;
+          const wz = b.angularVelocity.z;
+          const wXY = Math.hypot(wx, wy);
+
+          // Rolling torque τ_r = -μ_r * N * R opposing rolling axes (X, Y) + gentle spin friction (Z)
+          if (wXY > 0.02) {
+            const damp = Math.exp(-muRoll * (normalAcc / 9.8) * 1.65 * dt);
+            b.angularVelocity.x *= damp;
+            b.angularVelocity.y *= damp;
+          }
+          if (Math.abs(wz) > 0.02) {
+            const spinDamp = Math.exp(-muRoll * (normalAcc / 9.8) * 1.15 * dt);
+            b.angularVelocity.z *= spinDamp;
+          }
+        }
+      }
+
+      // 3) Buoyancy righting torque for helium balloons (heavier knot hangs downward)
+      if (buoyancyTorque > 0 && m.role === 'intact') {
+        b.quaternion.vmult(TMP_LOCAL_UP, TMP_WORLD_UP);
+        TMP_WORLD_UP.cross(TMP_TARGET_UP, TMP_TORQUE);
+        b.torque.x += TMP_TORQUE.x * buoyancyTorque * b.mass;
+        b.torque.y += TMP_TORQUE.y * buoyancyTorque * b.mass;
+        b.torque.z += TMP_TORQUE.z * buoyancyTorque * b.mass;
+      }
+    }
+  }
+
   step(dtSeconds: number): void {
     const dt = Math.min(0.05, Math.max(0.001, dtSeconds));
     const decay = Math.exp(-10 * dt);
@@ -734,7 +841,8 @@ export class PhysicsWorld {
       if (m.squash > 0.001) m.squash *= decay;
       else m.squash = 0;
     }
-    this.world.step(1 / 90, dt, 6);
+    this.applyRealisticForces(dt);
+    this.world.step(1 / 120, dt, 8);
     this.processPendingEvents(performance.now());
   }
 }

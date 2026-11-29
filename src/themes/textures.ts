@@ -1072,52 +1072,79 @@ function createBalloonSkyFloorTexture(aspect: number): THREE.CanvasTexture {
   return toTexture(canvas);
 }
 
-function createCasinoBaizeFloorTextures(aspect: number): FloorTextureSet {
+function createMahjongTableFloorTextures(aspect: number): FloorTextureSet {
   const { W, H } = getFloorCanvasDims(aspect);
   const [canvas, ctx] = makeCanvas(W, H);
   const [rCanvas, rCtx] = makeCanvas(W, H);
+  const [bCanvas, bCtx] = makeCanvas(W, H);
 
-  const grad = ctx.createRadialGradient(W * 0.5, H * 0.45, W * 0.04, W * 0.5, H * 0.5, Math.max(W, H) * 0.72);
-  grad.addColorStop(0, '#0f6136');
-  grad.addColorStop(0.6, '#0a4828');
-  grad.addColorStop(1, '#062d19');
+  // Classic Chinese Mahjong table emerald-jade wool felt base
+  const grad = ctx.createRadialGradient(
+    W * 0.48,
+    H * 0.44,
+    W * 0.04,
+    W * 0.5,
+    H * 0.5,
+    Math.max(W, H) * 0.72,
+  );
+  grad.addColorStop(0, '#147550');
+  grad.addColorStop(0.55, '#0e5d3f');
+  grad.addColorStop(1, '#083f2a');
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, W, H);
 
+  // High-roughness matte wool felt baseline (~0.88) & neutral mid bump
   rCtx.fillStyle = '#e0e0e0';
   rCtx.fillRect(0, 0, W, H);
+  bCtx.fillStyle = '#808080';
+  bCtx.fillRect(0, 0, W, H);
 
-  // Fast 128x128 woven wool twill baize pattern overlay
+  // Short-nap brushed woolen felt micro-fiber tile (color + roughness + bump)
   const tileSize = 128;
   const [cTile, cTileCtx] = makeCanvas(tileSize, tileSize);
   const [rTile, rTileCtx] = makeCanvas(tileSize, tileSize);
+  const [bTile, bTileCtx] = makeCanvas(tileSize, tileSize);
   const cImg = cTileCtx.createImageData(tileSize, tileSize);
   const rImg = rTileCtx.createImageData(tileSize, tileSize);
+  const bImg = bTileCtx.createImageData(tileSize, tileSize);
+
   for (let y = 0; y < tileSize; y++) {
     for (let x = 0; x < tileSize; x++) {
       const idx = (y * tileSize + x) * 4;
-      const weave = ((x + y) & 1) === 0 ? 1 : -1;
-      const n = (hash2D(x * 0.9, y * 0.9) - 0.5) * 14 + weave * 4;
+      // Subtle diagonal wool twill + random felt nap fibers
+      const twill = Math.sin((x + y) * 1.15) * 2.6 + Math.sin((x - y) * 0.65) * 1.4;
+      const fiber = (hash2D(x * 0.85, y * 0.85) - 0.5) * 15 + twill;
+      const micro = (hash2D(x * 2.3 + 7, y * 2.3 + 3) - 0.5) * 8;
+      const n = fiber + micro * 0.5;
+
       if (n >= 0) {
-        cImg.data[idx] = 220;
+        cImg.data[idx] = 200;
         cImg.data[idx + 1] = 255;
-        cImg.data[idx + 2] = 232;
-        cImg.data[idx + 3] = Math.min(28, Math.round(n * 1.9));
+        cImg.data[idx + 2] = 228;
+        cImg.data[idx + 3] = Math.min(24, Math.round(n * 1.65));
       } else {
-        cImg.data[idx] = 0;
-        cImg.data[idx + 1] = 14;
-        cImg.data[idx + 2] = 8;
-        cImg.data[idx + 3] = Math.min(34, Math.round(-n * 2.2));
+        cImg.data[idx] = 2;
+        cImg.data[idx + 1] = 20;
+        cImg.data[idx + 2] = 12;
+        cImg.data[idx + 3] = Math.min(32, Math.round(-n * 2.0));
       }
-      const rv = Math.max(190, Math.min(250, Math.round(224 + n * 1.4)));
+
+      const rv = Math.max(198, Math.min(248, Math.round(226 + n * 1.1)));
       rImg.data[idx] = rv;
       rImg.data[idx + 1] = rv;
       rImg.data[idx + 2] = rv;
       rImg.data[idx + 3] = 255;
+
+      const bv = Math.max(88, Math.min(168, Math.round(128 + n * 2.1)));
+      bImg.data[idx] = bv;
+      bImg.data[idx + 1] = bv;
+      bImg.data[idx + 2] = bv;
+      bImg.data[idx + 3] = 255;
     }
   }
   cTileCtx.putImageData(cImg, 0, 0);
   rTileCtx.putImageData(rImg, 0, 0);
+  bTileCtx.putImageData(bImg, 0, 0);
 
   const cPat = ctx.createPattern(cTile, 'repeat');
   if (cPat) {
@@ -1129,42 +1156,210 @@ function createCasinoBaizeFloorTextures(aspect: number): FloorTextureSet {
     rCtx.fillStyle = rPat;
     rCtx.fillRect(0, 0, W, H);
   }
+  const bPat = bCtx.createPattern(bTile, 'repeat');
+  if (bPat) {
+    bCtx.fillStyle = bPat;
+    bCtx.fillRect(0, 0, W, H);
+  }
 
-  // Subtle Monte Carlo champagne-gold racetrack border
-  const padX = W * 0.145;
-  const padY = H * 0.135;
-  const iw = W - padX * 2;
-  const ih = H - padY * 2;
-  const radius = Math.min(iw, ih) * 0.18;
+  // Visible playable viewport region inside FLOOR_BLEED
+  const visW = W / FLOOR_BLEED;
+  const visH = H / FLOOR_BLEED;
+  const visLeft = (W - visW) * 0.5;
+  const visTop = (H - visH) * 0.5;
+  const shortVis = Math.min(visW, visH);
 
-  ctx.strokeStyle = 'rgba(222, 184, 96, 0.34)';
-  ctx.lineWidth = Math.max(2, Math.min(W, H) * 0.004);
-  ctx.beginPath();
-  ctx.roundRect(padX, padY, iw, ih, radius);
-  ctx.stroke();
-
-  ctx.strokeStyle = 'rgba(222, 184, 96, 0.16)';
-  ctx.lineWidth = Math.max(1, Math.min(W, H) * 0.002);
-  ctx.beginPath();
-  ctx.roundRect(padX + 10, padY + 10, iw - 20, ih - 20, Math.max(8, radius - 10));
-  ctx.stroke();
-
-  // Subtle central diamond emblem
+  // 1) Automatic Mahjong table center lift-plate (升降机中心方盘)
   const cx = W * 0.5;
   const cy = H * 0.5;
-  const dRad = Math.min(iw, ih) * 0.12;
-  ctx.strokeStyle = 'rgba(222, 184, 96, 0.15)';
+  const plateSize = shortVis * 0.58;
+  const plateHalf = plateSize * 0.5;
+  const plateR = plateSize * 0.065;
+
+  // Recessed lift-plate seam shadow & subtle inner sheen
+  ctx.save();
+  ctx.fillStyle = 'rgba(255, 255, 240, 0.018)';
   ctx.beginPath();
-  ctx.moveTo(cx, cy - dRad);
-  ctx.lineTo(cx + dRad * 0.85, cy);
-  ctx.lineTo(cx, cy + dRad);
-  ctx.lineTo(cx - dRad * 0.85, cy);
-  ctx.closePath();
+  ctx.roundRect(cx - plateHalf, cy - plateHalf, plateSize, plateSize, plateR);
+  ctx.fill();
+
+  // Outer recessed dark gap seam
+  ctx.strokeStyle = 'rgba(3, 24, 15, 0.68)';
+  ctx.lineWidth = Math.max(3, shortVis * 0.0055);
+  ctx.beginPath();
+  ctx.roundRect(cx - plateHalf, cy - plateHalf, plateSize, plateSize, plateR);
   ctx.stroke();
+
+  // Crisp light bevel edge next to seam
+  ctx.strokeStyle = 'rgba(170, 238, 206, 0.16)';
+  ctx.lineWidth = Math.max(1.4, shortVis * 0.0022);
+  ctx.beginPath();
+  ctx.roundRect(
+    cx - plateHalf + 3,
+    cy - plateHalf + 3,
+    plateSize - 6,
+    plateSize - 6,
+    Math.max(4, plateR - 3),
+  );
+  ctx.stroke();
+
+  // Matching bump depression for the lift-plate groove
+  bCtx.strokeStyle = '#323232';
+  bCtx.lineWidth = Math.max(3.5, shortVis * 0.006);
+  bCtx.beginPath();
+  bCtx.roundRect(cx - plateHalf, cy - plateHalf, plateSize, plateSize, plateR);
+  bCtx.stroke();
+
+  // Subtle inlaid champagne-gold decorative inner border + corner fretwork
+  const innerInset = plateSize * 0.055;
+  const innerSize = plateSize - innerInset * 2;
+  const innerHalf = innerSize * 0.5;
+  ctx.strokeStyle = 'rgba(218, 190, 118, 0.22)';
+  ctx.lineWidth = Math.max(1.5, shortVis * 0.0024);
+  ctx.beginPath();
+  ctx.roundRect(cx - innerHalf, cy - innerHalf, innerSize, innerSize, plateR * 0.65);
+  ctx.stroke();
+
+  // Minimalist center dice-control disc (automatic mahjong table signature)
+  const hubR = plateSize * 0.155;
+  const hubGrad = ctx.createRadialGradient(cx, cy, hubR * 0.1, cx, cy, hubR);
+  hubGrad.addColorStop(0, '#0a4a31');
+  hubGrad.addColorStop(0.82, '#093f2a');
+  hubGrad.addColorStop(1, '#062c1d');
+  ctx.fillStyle = hubGrad;
+  ctx.beginPath();
+  ctx.arc(cx, cy, hubR, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.strokeStyle = 'rgba(218, 190, 118, 0.34)';
+  ctx.lineWidth = Math.max(2, shortVis * 0.0034);
+  ctx.beginPath();
+  ctx.arc(cx, cy, hubR, 0, Math.PI * 2);
+  ctx.stroke();
+
+  ctx.strokeStyle = 'rgba(218, 190, 118, 0.18)';
+  ctx.lineWidth = Math.max(1.2, shortVis * 0.0018);
+  ctx.beginPath();
+  ctx.arc(cx, cy, hubR * 0.62, 0, Math.PI * 2);
+  ctx.stroke();
+
+  // Center control hub slightly glossier acrylic/metal ring in roughnessMap & recessed in bumpMap
+  rCtx.fillStyle = '#525252';
+  rCtx.beginPath();
+  rCtx.arc(cx, cy, hubR, 0, Math.PI * 2);
+  rCtx.fill();
+  bCtx.strokeStyle = '#383838';
+  bCtx.lineWidth = Math.max(3, shortVis * 0.0045);
+  bCtx.beginPath();
+  bCtx.arc(cx, cy, hubR, 0, Math.PI * 2);
+  bCtx.stroke();
+
+  // Refined embossed cardinal wind characters (東 南 西 北) on the 4 sides of the center plate
+  const winds: Array<{ char: string; dx: number; dy: number; rot: number }> = [
+    { char: '東', dx: 0, dy: plateHalf * 0.66, rot: 0 },
+    { char: '南', dx: plateHalf * 0.66, dy: 0, rot: -Math.PI / 2 },
+    { char: '西', dx: 0, dy: -plateHalf * 0.66, rot: Math.PI },
+    { char: '北', dx: -plateHalf * 0.66, dy: 0, rot: Math.PI / 2 },
+  ];
+  const windFontPx = Math.max(20, Math.round(plateSize * 0.095));
+  ctx.font = `600 ${windFontPx}px "Songti SC", "STSong", "Noto Serif SC", "PingFang SC", serif`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  for (const w of winds) {
+    ctx.save();
+    ctx.translate(cx + w.dx, cy + w.dy);
+    ctx.rotate(w.rot);
+    ctx.fillStyle = 'rgba(226, 200, 134, 0.24)';
+    ctx.fillText(w.char, 0, 0);
+    ctx.restore();
+  }
+
+  // Subtle tile-wall alignment guidelines outside center plate (clean minimalist Mahjong cues)
+  const guideDist = plateHalf + shortVis * 0.085;
+  const guideSpan = plateSize * 0.42;
+  ctx.strokeStyle = 'rgba(205, 238, 220, 0.1)';
+  ctx.lineWidth = Math.max(1.5, shortVis * 0.0022);
+  ctx.beginPath();
+  ctx.moveTo(cx - guideSpan, cy - guideDist);
+  ctx.lineTo(cx + guideSpan, cy - guideDist);
+  ctx.moveTo(cx - guideSpan, cy + guideDist);
+  ctx.lineTo(cx + guideSpan, cy + guideDist);
+  ctx.moveTo(cx - guideDist, cy - guideSpan);
+  ctx.lineTo(cx - guideDist, cy + guideSpan);
+  ctx.moveTo(cx + guideDist, cy - guideSpan);
+  ctx.lineTo(cx + guideDist, cy + guideSpan);
+  ctx.stroke();
+  ctx.restore();
+
+  // 2) Outer polished dark rosewood / mahogany Mahjong table frame rail around viewport perimeter
+  const frameInset = shortVis * 0.036;
+  const railLeft = visLeft + frameInset;
+  const railTop = visTop + frameInset;
+  const railW = visW - frameInset * 2;
+  const railH = visH - frameInset * 2;
+  const railInnerR = shortVis * 0.045;
+
+  // Inner soft ambient shadow cast by wooden rail onto green baize
+  ctx.save();
+  ctx.strokeStyle = 'rgba(2, 16, 10, 0.48)';
+  ctx.lineWidth = Math.max(14, shortVis * 0.026);
+  ctx.beginPath();
+  ctx.roundRect(railLeft, railTop, railW, railH, railInnerR);
+  ctx.stroke();
+
+  // Rosewood wooden rail outside the inner felt boundary (covers bleed zone cleanly)
+  ctx.beginPath();
+  ctx.rect(0, 0, W, H);
+  ctx.roundRect(railLeft, railTop, railW, railH, railInnerR);
+  ctx.clip('evenodd');
+
+  const woodGrad = ctx.createLinearGradient(0, 0, W, H);
+  woodGrad.addColorStop(0, '#4a2617');
+  woodGrad.addColorStop(0.5, '#3b1c11');
+  woodGrad.addColorStop(1, '#2a120a');
+  ctx.fillStyle = woodGrad;
+  ctx.fillRect(0, 0, W, H);
+
+  // Fine mahogany grain streaks on the outer wooden frame
+  const rng = seededRand(4821);
+  for (let i = 0; i < 240; i++) {
+    const y = rng() * H;
+    ctx.strokeStyle = rng() > 0.45 ? 'rgba(130, 68, 38, 0.18)' : 'rgba(18, 6, 3, 0.25)';
+    ctx.lineWidth = 1 + rng() * 2.2;
+    ctx.beginPath();
+    ctx.moveTo(0, y);
+    ctx.lineTo(W, y + (rng() - 0.5) * 18);
+    ctx.stroke();
+  }
+  ctx.restore();
+
+  // Satin varnished wood roughness on frame rail
+  rCtx.save();
+  rCtx.beginPath();
+  rCtx.rect(0, 0, W, H);
+  rCtx.roundRect(railLeft, railTop, railW, railH, railInnerR);
+  rCtx.clip('evenodd');
+  rCtx.fillStyle = '#5c5c5c';
+  rCtx.fillRect(0, 0, W, H);
+  rCtx.restore();
+
+  // Crisp mahogany-to-baize inner trim & brass inlay hairline
+  ctx.strokeStyle = 'rgba(210, 168, 98, 0.34)';
+  ctx.lineWidth = Math.max(2, shortVis * 0.003);
+  ctx.beginPath();
+  ctx.roundRect(railLeft, railTop, railW, railH, railInnerR);
+  ctx.stroke();
+
+  bCtx.strokeStyle = '#d4d4d4';
+  bCtx.lineWidth = Math.max(4, shortVis * 0.006);
+  bCtx.beginPath();
+  bCtx.roundRect(railLeft, railTop, railW, railH, railInnerR);
+  bCtx.stroke();
 
   return {
     floorMap: toTexture(canvas),
     floorRoughnessMap: toTexture(rCanvas, THREE.NoColorSpace),
+    floorBumpMap: toTexture(bCanvas, THREE.NoColorSpace),
   };
 }
 
@@ -1248,29 +1443,42 @@ function createIceSteelFloorTextures(aspect: number): FloorTextureSet {
   const { W, H } = getFloorCanvasDims(aspect);
   const [canvas, ctx] = makeCanvas(W, H);
   const [rCanvas, rCtx] = makeCanvas(W, H);
+  const [bCanvas, bCtx] = makeCanvas(W, H);
 
-  const grad = ctx.createLinearGradient(0, 0, W * 0.6, H);
-  grad.addColorStop(0, '#1a2736');
-  grad.addColorStop(0.55, '#131d29');
-  grad.addColorStop(1, '#0c131c');
+  // Chilled dark wet slate / honed dark bluestone cocktail bar counter
+  const grad = ctx.createRadialGradient(
+    W * 0.46,
+    H * 0.44,
+    W * 0.04,
+    W * 0.5,
+    H * 0.5,
+    Math.max(W, H) * 0.74,
+  );
+  grad.addColorStop(0, '#1e2c3a');
+  grad.addColorStop(0.55, '#141e29');
+  grad.addColorStop(1, '#0c131b');
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, W, H);
 
-  rCtx.fillStyle = '#505050';
+  // Smooth satin honed slate base roughness (~0.52) with subtle natural mineral variation (NO artificial circular blobs!)
+  rCtx.fillStyle = '#8a8a8a';
   rCtx.fillRect(0, 0, W, H);
+  bCtx.fillStyle = '#808080';
+  bCtx.fillRect(0, 0, W, H);
 
-  // Vertical brushed steel tray grain
+  // Subtle fine brushed steel / honed slate grain lines (refracts crisply through clear crystal ice)
   const rng = seededRand(5512);
-  for (let i = 0; i < 650; i++) {
+  for (let i = 0; i < 850; i++) {
     const x = rng() * W;
-    ctx.strokeStyle = rng() > 0.5 ? 'rgba(185, 220, 250, 0.045)' : 'rgba(6, 12, 18, 0.22)';
-    ctx.lineWidth = 0.8 + rng() * 1.4;
+    const isBright = rng() > 0.48;
+    ctx.strokeStyle = isBright ? 'rgba(170, 214, 245, 0.048)' : 'rgba(5, 10, 16, 0.18)';
+    ctx.lineWidth = 0.7 + rng() * 1.3;
     ctx.beginPath();
     ctx.moveTo(x, 0);
-    ctx.lineTo(x + (rng() - 0.5) * 4, H);
+    ctx.lineTo(x + (rng() - 0.5) * 3, H);
     ctx.stroke();
 
-    rCtx.strokeStyle = rng() > 0.5 ? 'rgba(62, 62, 62, 0.5)' : 'rgba(98, 98, 98, 0.5)';
+    rCtx.strokeStyle = isBright ? 'rgba(116, 116, 116, 0.3)' : 'rgba(154, 154, 154, 0.3)';
     rCtx.lineWidth = ctx.lineWidth;
     rCtx.beginPath();
     rCtx.moveTo(x, 0);
@@ -1278,27 +1486,86 @@ function createIceSteelFloorTextures(aspect: number): FloorTextureSet {
     rCtx.stroke();
   }
 
-  // Subtle frosty condensation blooms & bar coaster rings
-  for (let i = 0; i < 16; i++) {
-    const cx = rng() * W;
-    const cy = rng() * H;
-    const rad = Math.min(W, H) * (0.09 + rng() * 0.16);
-    const frost = ctx.createRadialGradient(cx, cy, 0, cx, cy, rad);
-    frost.addColorStop(0, 'rgba(205, 234, 255, 0.09)');
-    frost.addColorStop(1, 'rgba(205, 234, 255, 0)');
-    ctx.fillStyle = frost;
-    ctx.fillRect(cx - rad, cy - rad, rad * 2, rad * 2);
+  // Organic layered dark slate mineral veins & faint irregular dampness sheen
+  for (let i = 0; i < 42; i++) {
+    const px = rng() * W;
+    const py = rng() * H;
+    const rx = Math.min(W, H) * (0.08 + rng() * 0.18);
+    const ry = rx * (0.28 + rng() * 0.45);
+    const rot = rng() * Math.PI;
 
-    const rFrost = rCtx.createRadialGradient(cx, cy, 0, cx, cy, rad);
-    rFrost.addColorStop(0, 'rgba(175, 175, 175, 0.45)');
-    rFrost.addColorStop(1, 'rgba(175, 175, 175, 0)');
-    rCtx.fillStyle = rFrost;
-    rCtx.fillRect(cx - rad, cy - rad, rad * 2, rad * 2);
+    ctx.save();
+    ctx.translate(px, py);
+    ctx.rotate(rot);
+    const vein = ctx.createRadialGradient(0, 0, 0, 0, 0, rx);
+    vein.addColorStop(0, rng() > 0.5 ? 'rgba(55, 86, 112, 0.11)' : 'rgba(5, 11, 18, 0.16)');
+    vein.addColorStop(1, 'rgba(12, 20, 30, 0)');
+    ctx.fillStyle = vein;
+    ctx.beginPath();
+    ctx.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+
+    // Very gentle continuous roughness drift (stays in satin range 0.36..0.56 so no bokeh discs ever appear)
+    rCtx.save();
+    rCtx.translate(px, py);
+    rCtx.rotate(rot);
+    const rDrift = rCtx.createRadialGradient(0, 0, 0, 0, 0, rx);
+    rDrift.addColorStop(0, rng() > 0.5 ? 'rgba(96, 96, 96, 0.28)' : 'rgba(158, 158, 158, 0.24)');
+    rDrift.addColorStop(1, 'rgba(138, 138, 138, 0)');
+    rCtx.fillStyle = rDrift;
+    rCtx.beginPath();
+    rCtx.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2);
+    rCtx.fill();
+    rCtx.restore();
+  }
+
+  // Refined dark-bar coaster geometric etching & recessed border line (visible through refracting ice!)
+  const visW = W / FLOOR_BLEED;
+  const visH = H / FLOOR_BLEED;
+  const minVis = Math.min(visW, visH);
+  const cx = W * 0.5;
+  const cy = H * 0.5;
+
+  for (const rMul of [0.21, 0.35]) {
+    const rad = minVis * rMul;
+    ctx.strokeStyle = 'rgba(165, 214, 245, 0.1)';
+    ctx.lineWidth = Math.max(1.4, minVis * 0.0022);
+    ctx.beginPath();
+    ctx.arc(cx, cy, rad, 0, Math.PI * 2);
+    ctx.stroke();
+
+    bCtx.strokeStyle = '#626262';
+    bCtx.lineWidth = Math.max(1.8, minVis * 0.0028);
+    bCtx.beginPath();
+    bCtx.arc(cx, cy, rad, 0, Math.PI * 2);
+    bCtx.stroke();
+  }
+
+  // Delicate tiny chilled condensation micro-beads (subtle, crisp, never large glowing discs)
+  for (let i = 0; i < 140; i++) {
+    const dx = rng() * W;
+    const dy = rng() * H;
+    const dr = 1.0 + Math.pow(rng(), 2.5) * 2.6;
+
+    ctx.fillStyle = 'rgba(195, 232, 255, 0.1)';
+    ctx.beginPath();
+    ctx.arc(dx, dy, dr * 0.55, 0, Math.PI * 2);
+    ctx.fill();
+
+    const dropB = bCtx.createRadialGradient(dx, dy, 0, dx, dy, dr);
+    dropB.addColorStop(0, '#aeaeae');
+    dropB.addColorStop(1, '#808080');
+    bCtx.fillStyle = dropB;
+    bCtx.beginPath();
+    bCtx.arc(dx, dy, dr, 0, Math.PI * 2);
+    bCtx.fill();
   }
 
   return {
     floorMap: toTexture(canvas),
     floorRoughnessMap: toTexture(rCanvas, THREE.NoColorSpace),
+    floorBumpMap: toTexture(bCanvas, THREE.NoColorSpace),
   };
 }
 
@@ -1452,9 +1719,10 @@ function createBrassCapTextures(): {
   };
 }
 
-function createCasinoDiceTextures(): {
+function createMahjongDiceTextures(): {
   maps: THREE.CanvasTexture[];
   bumpMaps: THREE.CanvasTexture[];
+  roughnessMaps: THREE.CanvasTexture[];
 } {
   // BoxGeometry group indices: 0:+X(3), 1:-X(4), 2:+Y(5), 3:-Y(2), 4:+Z(1), 5:-Z(6)
   const pipCounts = [3, 4, 5, 2, 1, 6];
@@ -1483,71 +1751,114 @@ function createCasinoDiceTextures(): {
       [0.74, 0.74],
     ],
     6: [
-      [0.27, 0.24],
-      [0.73, 0.24],
+      [0.27, 0.23],
+      [0.73, 0.23],
       [0.27, 0.5],
       [0.73, 0.5],
-      [0.27, 0.76],
-      [0.73, 0.76],
+      [0.27, 0.77],
+      [0.73, 0.77],
     ],
   };
 
   const maps: THREE.CanvasTexture[] = [];
   const bumpMaps: THREE.CanvasTexture[] = [];
-  const S = 256;
+  const roughnessMaps: THREE.CanvasTexture[] = [];
+  const S = 512;
 
   for (const pips of pipCounts) {
     const [canvas, ctx] = makeCanvas(S, S);
     const [bCanvas, bCtx] = makeCanvas(S, S);
+    const [rCanvas, rCtx] = makeCanvas(S, S);
 
-    // Rich ruby-cherry translucent casino acrylic face
-    const bg = ctx.createRadialGradient(S * 0.48, S * 0.46, S * 0.04, S * 0.5, S * 0.5, S * 0.72);
-    bg.addColorStop(0, '#c81228');
-    bg.addColorStop(0.65, '#a40a1d');
-    bg.addColorStop(1, '#780513');
+    // Warm glossy milk-ivory melamine/urea resin face (authentic Chinese Mahjong die)
+    const bg = ctx.createRadialGradient(S * 0.48, S * 0.46, S * 0.04, S * 0.5, S * 0.5, S * 0.74);
+    bg.addColorStop(0, '#faf8f2');
+    bg.addColorStop(0.68, '#f1ede4');
+    bg.addColorStop(1, '#e2dcd0');
     ctx.fillStyle = bg;
     ctx.fillRect(0, 0, S, S);
+
+    // Subtle resin micro-polish variation so faces don't look CG-flat
+    const rng = seededRand(2100 + pips * 97);
+    for (let i = 0; i < 420; i++) {
+      const rx = rng() * S;
+      const ry = rng() * S;
+      ctx.fillStyle = rng() > 0.5 ? 'rgba(255, 255, 252, 0.14)' : 'rgba(180, 170, 154, 0.05)';
+      ctx.fillRect(rx, ry, 2, 2);
+    }
 
     bCtx.fillStyle = '#ffffff';
     bCtx.fillRect(0, 0, S, S);
 
-    const pipR = pips === 1 ? S * 0.115 : S * 0.082;
+    // Outer polished resin has low roughness (~0.14 -> #242424)
+    rCtx.fillStyle = '#242424';
+    rCtx.fillRect(0, 0, S, S);
+
+    // Traditional Chinese Mahjong dice: 1 and 4 are crimson-red; 2, 3, 5, 6 are deep ink-black
+    const isRedFace = pips === 1 || pips === 4;
+    const pipR = pips === 1 ? S * 0.16 : S * 0.092;
+
     for (const [nx, ny] of layouts[pips]) {
       const px = nx * S;
       const py = ny * S;
 
-      // Subtle dark ruby countersunk shadow rim
-      ctx.fillStyle = 'rgba(42, 0, 6, 0.45)';
+      // Subtle beveled countersunk lip around the recessed pit
+      ctx.fillStyle = isRedFace ? 'rgba(128, 22, 26, 0.22)' : 'rgba(26, 30, 38, 0.22)';
       ctx.beginPath();
-      ctx.arc(px, py + 1.5, pipR * 1.12, 0, Math.PI * 2);
+      ctx.arc(px, py, pipR * 1.1, 0, Math.PI * 2);
       ctx.fill();
 
-      // Warm cream-ivory filled casino pip
-      const pipGrad = ctx.createRadialGradient(px - pipR * 0.2, py - pipR * 0.2, 0, px, py, pipR);
-      pipGrad.addColorStop(0, '#fffdf7');
-      pipGrad.addColorStop(0.78, '#f5eedf');
-      pipGrad.addColorStop(1, '#dfd3be');
+      // Concave painted lacquer pigment bowl
+      const pipGrad = ctx.createRadialGradient(
+        px + pipR * 0.16,
+        py + pipR * 0.16,
+        pipR * 0.08,
+        px,
+        py,
+        pipR,
+      );
+      if (isRedFace) {
+        pipGrad.addColorStop(0, '#d92530');
+        pipGrad.addColorStop(0.68, '#b51520');
+        pipGrad.addColorStop(1, '#7c0a12');
+      } else {
+        pipGrad.addColorStop(0, '#222731');
+        pipGrad.addColorStop(0.68, '#12151c');
+        pipGrad.addColorStop(1, '#07090d');
+      }
       ctx.fillStyle = pipGrad;
       ctx.beginPath();
       ctx.arc(px, py, pipR, 0, Math.PI * 2);
       ctx.fill();
 
-      // Recessed spherical bump divot
-      const bGrad = bCtx.createRadialGradient(px, py, 0, px, py, pipR * 1.08);
-      bGrad.addColorStop(0, '#222222');
-      bGrad.addColorStop(0.7, '#646464');
+      // Deep spherical concave bump divot with crisp chamfer rim
+      const bGrad = bCtx.createRadialGradient(px, py, 0, px, py, pipR * 1.12);
+      bGrad.addColorStop(0, '#101010');
+      bGrad.addColorStop(0.58, '#464646');
+      bGrad.addColorStop(0.88, '#c8c8c8');
       bGrad.addColorStop(1, '#ffffff');
       bCtx.fillStyle = bGrad;
       bCtx.beginPath();
-      bCtx.arc(px, py, pipR * 1.08, 0, Math.PI * 2);
+      bCtx.arc(px, py, pipR * 1.12, 0, Math.PI * 2);
       bCtx.fill();
+
+      // Recessed enamel paint is slightly more satin (#747474) than outer polished resin
+      const rGrad = rCtx.createRadialGradient(px, py, 0, px, py, pipR * 1.05);
+      rGrad.addColorStop(0, '#727272');
+      rGrad.addColorStop(0.82, '#5a5a5a');
+      rGrad.addColorStop(1, '#242424');
+      rCtx.fillStyle = rGrad;
+      rCtx.beginPath();
+      rCtx.arc(px, py, pipR * 1.05, 0, Math.PI * 2);
+      rCtx.fill();
     }
 
     maps.push(toTexture(canvas, THREE.SRGBColorSpace, 8));
     bumpMaps.push(toTexture(bCanvas, THREE.NoColorSpace, 4));
+    roughnessMaps.push(toTexture(rCanvas, THREE.NoColorSpace, 4));
   }
 
-  return { maps, bumpMaps };
+  return { maps, bumpMaps, roughnessMaps };
 }
 
 function drawMarbleCracks(ctx: CanvasRenderingContext2D, bCtx: CanvasRenderingContext2D | null, W: number, H: number): void {
@@ -1717,77 +2028,61 @@ function createMarbleCatEyeTextures(): {
 }
 
 function createIceTextures(): {
-  map: THREE.CanvasTexture;
   bumpMap: THREE.CanvasTexture;
   roughnessMap: THREE.CanvasTexture;
 } {
-  const S = 256;
-  const [canvas, ctx] = makeCanvas(S, S);
+  // Pure optical surface maps (NO milky diffuse color map):
+  // Smooth organic melt-flow undulations + subtle hairline frost roughness for crystal-clear refraction
+  const S = 512;
   const [bCanvas, bCtx] = makeCanvas(S, S);
   const [rCanvas, rCtx] = makeCanvas(S, S);
 
-  // Clear glacial azure-tinted ice interior with faint frosty corners
-  const grad = ctx.createRadialGradient(S * 0.5, S * 0.5, S * 0.08, S * 0.5, S * 0.5, S * 0.72);
-  grad.addColorStop(0, '#9bd8fa');
-  grad.addColorStop(0.65, '#bae7ff');
-  grad.addColorStop(1, '#dcf3ff');
-  ctx.fillStyle = grad;
-  ctx.fillRect(0, 0, S, S);
-
-  bCtx.fillStyle = '#909090';
+  bCtx.fillStyle = '#808080';
   bCtx.fillRect(0, 0, S, S);
-  rCtx.fillStyle = '#2c2c2c';
+  // Predominantly wet mirror-slick liquid film (#101010 -> roughness ~0.06)
+  rCtx.fillStyle = '#121212';
   rCtx.fillRect(0, 0, S, S);
 
   const rng = seededRand(9021);
-  // Subtle melt ripples + internal frozen crystal needles
-  for (let i = 0; i < 60; i++) {
+  // Smooth wet melt ripples & shallow thermal pits that refract the dark bar tray organically
+  for (let i = 0; i < 72; i++) {
     const cx = rng() * S;
     const cy = rng() * S;
-    const rad = 14 + rng() * 34;
-
-    const cG = ctx.createRadialGradient(cx, cy, 0, cx, cy, rad);
-    cG.addColorStop(0, rng() > 0.45 ? 'rgba(235, 250, 255, 0.25)' : 'rgba(120, 195, 238, 0.22)');
-    cG.addColorStop(1, 'rgba(186, 231, 255, 0)');
-    ctx.fillStyle = cG;
-    ctx.fillRect(cx - rad, cy - rad, rad * 2, rad * 2);
+    const rad = 28 + rng() * 76;
 
     const bG = bCtx.createRadialGradient(cx, cy, 0, cx, cy, rad);
-    const val = rng() > 0.5 ? 'rgba(220,220,220,0.35)' : 'rgba(60,60,60,0.35)';
+    const val = rng() > 0.5 ? 'rgba(182,182,182,0.28)' : 'rgba(78,78,78,0.28)';
     bG.addColorStop(0, val);
-    bG.addColorStop(1, 'rgba(144,144,144,0)');
+    bG.addColorStop(1, 'rgba(128,128,128,0)');
     bCtx.fillStyle = bG;
     bCtx.fillRect(cx - rad, cy - rad, rad * 2, rad * 2);
 
-    const rG = rCtx.createRadialGradient(cx, cy, 0, cx, cy, rad * 0.8);
-    rG.addColorStop(0, rng() > 0.35 ? 'rgba(115,115,115,0.28)' : 'rgba(24,24,24,0.25)');
-    rG.addColorStop(1, 'rgba(44,44,44,0)');
-    rCtx.fillStyle = rG;
-    rCtx.fillRect(cx - rad, cy - rad, rad * 2, rad * 2);
+    // Subtle micro-frosted patches (still translucent, max ~0.22 roughness)
+    if (i % 3 === 0) {
+      const rG = rCtx.createRadialGradient(cx, cy, 0, cx, cy, rad * 0.72);
+      rG.addColorStop(0, 'rgba(64,64,64,0.34)');
+      rG.addColorStop(1, 'rgba(18,18,18,0)');
+      rCtx.fillStyle = rG;
+      rCtx.fillRect(cx - rad, cy - rad, rad * 2, rad * 2);
+    }
   }
 
-  for (let i = 0; i < 45; i++) {
+  // Delicate crystalline cleavage hairlines (catch crisp dynamic specular highlights)
+  for (let i = 0; i < 28; i++) {
     const x1 = rng() * S;
     const y1 = rng() * S;
     const a = rng() * Math.PI * 2;
-    const len = 14 + rng() * 38;
+    const len = 18 + rng() * 54;
 
-    ctx.strokeStyle = 'rgba(255, 255, 255, 0.42)';
-    ctx.lineWidth = 1.2;
-    ctx.beginPath();
-    ctx.moveTo(x1, y1);
-    ctx.lineTo(x1 + Math.cos(a) * len, y1 + Math.sin(a) * len);
-    ctx.stroke();
-
-    bCtx.strokeStyle = 'rgba(235,235,235,0.45)';
-    bCtx.lineWidth = 1.1;
+    bCtx.strokeStyle = rng() > 0.5 ? 'rgba(200,200,200,0.32)' : 'rgba(62,62,62,0.32)';
+    bCtx.lineWidth = 1.0 + rng() * 0.8;
     bCtx.beginPath();
     bCtx.moveTo(x1, y1);
     bCtx.lineTo(x1 + Math.cos(a) * len, y1 + Math.sin(a) * len);
     bCtx.stroke();
 
-    rCtx.strokeStyle = 'rgba(165,165,165,0.48)';
-    rCtx.lineWidth = 1.4;
+    rCtx.strokeStyle = 'rgba(72,72,72,0.28)';
+    rCtx.lineWidth = 1.2;
     rCtx.beginPath();
     rCtx.moveTo(x1, y1);
     rCtx.lineTo(x1 + Math.cos(a) * len, y1 + Math.sin(a) * len);
@@ -1795,9 +2090,8 @@ function createIceTextures(): {
   }
 
   return {
-    map: toTexture(canvas),
-    bumpMap: toTexture(bCanvas, THREE.NoColorSpace, 4),
-    roughnessMap: toTexture(rCanvas, THREE.NoColorSpace, 4),
+    bumpMap: toTexture(bCanvas, THREE.NoColorSpace, 8),
+    roughnessMap: toTexture(rCanvas, THREE.NoColorSpace, 8),
   };
 }
 
@@ -2548,8 +2842,12 @@ export class TextureBank {
         break;
       }
       case 'dice': {
-        const d = createCasinoDiceTextures();
-        items = { itemMaps: d.maps, itemBumpMaps: d.bumpMaps };
+        const d = createMahjongDiceTextures();
+        items = {
+          itemMaps: d.maps,
+          itemBumpMaps: d.bumpMaps,
+          itemRoughnessMaps: d.roughnessMaps,
+        };
         break;
       }
       case 'marbles': {
@@ -2564,7 +2862,6 @@ export class TextureBank {
       case 'ice': {
         const ic = createIceTextures();
         items = {
-          itemMap: ic.map,
           itemBumpMap: ic.bumpMap,
           itemRoughnessMap: ic.roughnessMap,
         };
@@ -2664,7 +2961,7 @@ export class TextureBank {
         floor = { floorMap: createBalloonSkyFloorTexture(9 / 19.5) };
         break;
       case 'dice':
-        floor = createCasinoBaizeFloorTextures(Number(bucket));
+        floor = createMahjongTableFloorTextures(Number(bucket));
         break;
       case 'marbles':
         floor = createTerrazzoFloorTextures(Number(bucket));

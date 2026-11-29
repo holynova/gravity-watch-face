@@ -71,7 +71,7 @@ body {
   height: 100%;
 }
 
-/* Sapphire cover glass subtle dynamic tilt sheen (edge-to-edge without dark border) */
+/* Sapphire cover glass subtle dynamic light sheen tracking real-time tilt light direction */
 .glass-sheen {
   position: absolute;
   inset: 0;
@@ -79,14 +79,14 @@ body {
   pointer-events: none;
   background:
     radial-gradient(
-      95% 65% at calc(22% + var(--tilt-x, 0) * 18%) calc(14% - var(--tilt-y, 0) * 14%),
-      rgba(255, 255, 255, 0.024) 0%,
-      rgba(255, 255, 255, 0.006) 35%,
-      rgba(255, 255, 255, 0) 65%
+      95% 65% at calc(50% + var(--light-x, -0.25) * 42%) calc(50% - var(--light-y, 0.45) * 42%),
+      rgba(255, 255, 255, 0.036) 0%,
+      rgba(255, 255, 255, 0.01) 34%,
+      rgba(255, 255, 255, 0) 68%
     ),
     linear-gradient(
       128deg,
-      rgba(255, 255, 255, 0.018) 0%,
+      rgba(255, 255, 255, 0.016) 0%,
       rgba(255, 255, 255, 0) 45%
     );
 }
@@ -624,12 +624,13 @@ body {
   padding-top: 8px;
   border-top: 1px solid rgba(255, 255, 255, 0.08);
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: 10.5px;
   color: var(--text-muted);
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: 6px;
+  white-space: nowrap;
 }
 
 .telemetry-bar strong {

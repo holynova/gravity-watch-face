@@ -5,12 +5,12 @@ import { PhysicsWorld } from './engine/PhysicsWorld';
 import { SceneRenderer } from './engine/SceneRenderer';
 import { MotionController, MotionSnapshot } from './sensors/MotionController';
 import { getThemeIconSvg } from './themes/icons';
-import { isThemeId, THEME_LIST, THEMES_BY_ID, ThemeId } from './themes/types';
+import { isVisibleThemeId, THEMES_BY_ID, ThemeId, VISIBLE_THEME_LIST } from './themes/types';
 
 function resolveInitialTheme(): ThemeId {
   const params = new URLSearchParams(window.location.search);
   const q = params.get('theme');
-  if (isThemeId(q)) return q;
+  if (isVisibleThemeId(q)) return q;
   return 'diamonds';
 }
 
@@ -90,9 +90,9 @@ function wakeMobileDock(): void {
 
 let toastTimer: number | null = null;
 function showSceneToast(id: ThemeId): void {
-  const idx = THEME_LIST.findIndex((t) => t.id === id);
+  const idx = VISIBLE_THEME_LIST.findIndex((t) => t.id === id);
   const spec = THEMES_BY_ID[id];
-  sceneToast.innerHTML = `${getThemeIconSvg(id)}<span>${spec.labelZh}</span><span class="scene-toast-count">${idx + 1}/${THEME_LIST.length}</span>`;
+  sceneToast.innerHTML = `${getThemeIconSvg(id)}<span>${spec.labelZh}</span><span class="scene-toast-count">${idx + 1}/${VISIBLE_THEME_LIST.length}</span>`;
   sceneToast.hidden = false;
   sceneToast.classList.add('is-visible');
   if (toastTimer !== null) window.clearTimeout(toastTimer);
@@ -107,7 +107,7 @@ function showSceneToast(id: ThemeId): void {
 const desktopButtons = new Map<ThemeId, HTMLButtonElement>();
 const mobileButtons = new Map<ThemeId, HTMLButtonElement>();
 
-for (const spec of THEME_LIST) {
+for (const spec of VISIBLE_THEME_LIST) {
   const iconSvg = getThemeIconSvg(spec.id);
 
   const dBtn = document.createElement('button');
@@ -136,9 +136,9 @@ for (const spec of THEME_LIST) {
 }
 
 function stepTheme(delta: number): void {
-  const idx = THEME_LIST.findIndex((t) => t.id === activeThemeId);
-  const nextIdx = (idx + delta + THEME_LIST.length) % THEME_LIST.length;
-  selectTheme(THEME_LIST[nextIdx].id, true);
+  const idx = VISIBLE_THEME_LIST.findIndex((t) => t.id === activeThemeId);
+  const nextIdx = (idx + delta + VISIBLE_THEME_LIST.length) % VISIBLE_THEME_LIST.length;
+  selectTheme(VISIBLE_THEME_LIST[nextIdx].id, true);
 }
 
 mobilePrevBtn.addEventListener('click', () => {
@@ -159,7 +159,7 @@ resetBtn.addEventListener('click', () => {
 function selectTheme(id: ThemeId, fromGesture = false): void {
   activeThemeId = id;
   const spec = THEMES_BY_ID[id];
-  const idx = THEME_LIST.findIndex((t) => t.id === id);
+  const idx = VISIBLE_THEME_LIST.findIndex((t) => t.id === id);
   document.documentElement.style.setProperty('--theme-floor-bg', spec.floorBaseColor);
   const themeColorMeta = document.querySelector('meta[name="theme-color"]');
   if (themeColorMeta) themeColorMeta.setAttribute('content', spec.floorBaseColor);
@@ -167,7 +167,7 @@ function selectTheme(id: ThemeId, fromGesture = false): void {
   renderer.applyTheme(spec, meta);
   sound.setTheme(id);
   themeSubtitle.textContent = spec.labelEn;
-  themeCounter.textContent = `${idx + 1}/${THEME_LIST.length}`;
+  themeCounter.textContent = `${Math.max(1, idx + 1)}/${VISIBLE_THEME_LIST.length}`;
 
   if (fromGesture) {
     haptics.playThemeSwitch(id);
@@ -218,7 +218,7 @@ function updateUiFromMotion(snap: MotionSnapshot): void {
   const py = -snap.tilt.y * Math.max(20, padRadius);
   gyroPuck.style.transform = `translate(calc(-50% + ${px.toFixed(1)}px), calc(-50% + ${py.toFixed(1)}px))`;
 
-  telemetryText.textContent = `${snap.gravity.x.toFixed(1)}, ${snap.gravity.y.toFixed(1)}, ${snap.gravity.z.toFixed(1)}`;
+  telemetryText.textContent = `${snap.gravitySI.x.toFixed(1)}, ${snap.gravitySI.y.toFixed(1)}, ${snap.gravitySI.z.toFixed(1)} m/s²`;
   sensorCta.hidden = !(snap.needsPermission && !snap.sensorActive);
 }
 
@@ -271,7 +271,7 @@ gyroPad.addEventListener('pointercancel', stopPadDrag);
 
 resetTiltBtn.addEventListener('click', () => {
   haptics.playUiTap();
-  motion.setSimulatedTilt(0, -0.92);
+  motion.setSimulatedTilt(0, -0.78);
 });
 
 shakeBtn.addEventListener('click', () => {
@@ -429,9 +429,9 @@ canvas.addEventListener('pointerup', (e) => {
     const dx = e.clientX - swipeStart.x;
     const dy = Math.abs(e.clientY - swipeStart.y);
     if (Math.abs(dx) > 56 && dy < 48) {
-      const idx = THEME_LIST.findIndex((t) => t.id === activeThemeId);
-      const nextIdx = (idx + (dx < 0 ? 1 : -1) + THEME_LIST.length) % THEME_LIST.length;
-      selectTheme(THEME_LIST[nextIdx].id, true);
+      const idx = VISIBLE_THEME_LIST.findIndex((t) => t.id === activeThemeId);
+      const nextIdx = (idx + (dx < 0 ? 1 : -1) + VISIBLE_THEME_LIST.length) % VISIBLE_THEME_LIST.length;
+      selectTheme(VISIBLE_THEME_LIST[nextIdx].id, true);
     }
   }
   swipeStart = null;
@@ -469,20 +469,20 @@ window.addEventListener('keydown', (e) => {
   const tag = (e.target as HTMLElement | null)?.tagName;
   if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
   const digit = Number(e.key);
-  if (digit >= 1 && digit <= Math.min(9, THEME_LIST.length)) {
-    selectTheme(THEME_LIST[digit - 1].id, true);
+  if (digit >= 1 && digit <= Math.min(9, VISIBLE_THEME_LIST.length)) {
+    selectTheme(VISIBLE_THEME_LIST[digit - 1].id, true);
     wakeMobileDock();
     return;
   }
   if (e.key === '[' || e.key === 'ArrowLeft') {
-    const idx = THEME_LIST.findIndex((t) => t.id === activeThemeId);
-    const prevIdx = (idx - 1 + THEME_LIST.length) % THEME_LIST.length;
-    selectTheme(THEME_LIST[prevIdx].id, true);
+    const idx = VISIBLE_THEME_LIST.findIndex((t) => t.id === activeThemeId);
+    const prevIdx = (idx - 1 + VISIBLE_THEME_LIST.length) % VISIBLE_THEME_LIST.length;
+    selectTheme(VISIBLE_THEME_LIST[prevIdx].id, true);
     wakeMobileDock();
   } else if (e.key === ']' || e.key === 'ArrowRight') {
-    const idx = THEME_LIST.findIndex((t) => t.id === activeThemeId);
-    const nextIdx = (idx + 1) % THEME_LIST.length;
-    selectTheme(THEME_LIST[nextIdx].id, true);
+    const idx = VISIBLE_THEME_LIST.findIndex((t) => t.id === activeThemeId);
+    const nextIdx = (idx + 1) % VISIBLE_THEME_LIST.length;
+    selectTheme(VISIBLE_THEME_LIST[nextIdx].id, true);
     wakeMobileDock();
   } else if (e.key === 'r' || e.key === 'R') {
     selectTheme(activeThemeId, true);
@@ -512,7 +512,8 @@ wakeMobileDock();
   },
   getStats: () => ({
     theme: activeThemeId,
-    themeCount: THEME_LIST.length,
+    themeCount: VISIBLE_THEME_LIST.length,
+    visibleThemes: VISIBLE_THEME_LIST.map((t) => t.id),
     bodyCount: physics.bodies.length,
     roleCounts: physics.getRoleCounts(),
     masses: physics.bodies.map((b, idx) => ({
@@ -524,6 +525,7 @@ wakeMobileDock();
         ? physics.bodies.reduce((sum, b) => sum + b.position.y, 0) / physics.bodies.length
         : 0,
     bounds: renderer.getBounds(),
+    keyLightDir: renderer.getKeyLightDirection(),
     motion: motion.getSnapshot(),
     audio: sound.getStats(),
     haptics: haptics.getStats(),
@@ -542,7 +544,11 @@ function animate(nowMs: number): void {
   physics.setGravity(snap.gravity.x, snap.gravity.y, snap.gravity.z);
   physics.step(dt);
   haptics.updateRolling(physics.getMotionMetrics(), activeThemeId, nowMs);
-  renderer.render(physics, snap.tilt, nowMs / 1000, haptics.getRecoilOffset(dt));
+  renderer.render(physics, snap.gravityUnit, dt, nowMs / 1000, haptics.getRecoilOffset(dt));
+
+  const lightDir = renderer.getKeyLightDirection();
+  screenStage.style.setProperty('--light-x', lightDir.x.toFixed(3));
+  screenStage.style.setProperty('--light-y', lightDir.y.toFixed(3));
 
   requestAnimationFrame(animate);
 }

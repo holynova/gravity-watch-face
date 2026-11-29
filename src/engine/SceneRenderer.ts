@@ -3,6 +3,7 @@ import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
+import { Vec3Like } from '../sensors/MotionController';
 import { EnvironmentBank } from '../themes/environments';
 import {
   createBalloonParts,
@@ -12,6 +13,7 @@ import {
   createEdisonBulbParts,
   createGoldIngotGeometry,
   createIceCubeGeometry,
+  createIceInclusionsGeometry,
   createShardGeometry,
 } from '../themes/geometries';
 import { FLOOR_BLEED, TextureBank } from '../themes/textures';
@@ -48,6 +50,12 @@ const JELLY_COLORS = [0xff3b87, 0x1ee395, 0xff9b1f, 0x3ac9ff, 0xb262ff];
 const MARBLE_SHARD_COLORS = [0x3b8eff, 0x26c778, 0xff8f26, 0xb85cff];
 const PORCELAIN_SHARD_COLORS = [0xeaf0f8, 0x9abcb4, 0xf2e7dc];
 
+// Room-frame studio light rig (+Z is overhead ceiling/zenith in flat tabletop pose)
+const ROOM_DEFAULT_UP = new THREE.Vector3(0, 0, 1);
+const ROOM_KEY_DIR = new THREE.Vector3(-0.26, 0.24, 0.935).normalize();
+const ROOM_FILL_DIR = new THREE.Vector3(0.68, -0.45, 0.58).normalize();
+const ROOM_RIM_DIR = new THREE.Vector3(0.45, 0.68, 0.58).normalize();
+
 export class SceneRenderer {
   private readonly renderer: THREE.WebGLRenderer;
   private readonly composer: EffectComposer;
@@ -60,9 +68,13 @@ export class SceneRenderer {
   private readonly hemiLight: THREE.HemisphereLight;
   private readonly keyLight: THREE.DirectionalLight;
   private readonly fillLight: THREE.DirectionalLight;
-  private readonly baseKeyPos = new THREE.Vector3(-5.0, 6.0, 6.8);
-  private readonly baseFillPos = new THREE.Vector3(4.8, -3.2, 4.2);
-  private readonly tmpEuler = new THREE.Euler();
+  private readonly rimLight: THREE.DirectionalLight;
+
+  private readonly tmpUp = new THREE.Vector3(0, 0, 1);
+  private readonly tmpQuat = new THREE.Quaternion();
+  private readonly tmpKeyDir = new THREE.Vector3();
+  private readonly tmpFillDir = new THREE.Vector3();
+  private readonly tmpRimDir = new THREE.Vector3();
   private readonly shadowUniforms: ShadowUniforms = createShadowUniforms();
 
   private readonly boxGroup = new THREE.Group();
@@ -74,7 +86,6 @@ export class SceneRenderer {
   private readonly themeDisposables: Array<{ dispose: () => void }> = [];
   private sparkleSlots: SparkleSlot[] = [];
 
-  // Active theme builders/materials used both in applyTheme & runtime addBodyMesh/markBodyCracked
   private activeShadowCaster = false;
   private activeGeos: Record<string, THREE.BufferGeometry> = {};
   private intactMats: Array<ItemMat | ItemMat[]> = [];
@@ -82,6 +93,7 @@ export class SceneRenderer {
   private bulbCapMat: ItemMat | null = null;
   private bulbFilamentBaseMat: THREE.MeshStandardMaterial | null = null;
   private balloonTailMat: THREE.MeshStandardMaterial | null = null;
+  private iceInclusionMat: THREE.MeshPhysicalMaterial | null = null;
   private shardMats: ItemMat[] = [];
 
   private width = 390;
@@ -90,7 +102,8 @@ export class SceneRenderer {
   private bounds: BoundsSize = { halfW: 1.8, halfH: 3.9, depth: 1.7 };
   private cameraBaseZ = 14;
   private parallax = { x: 0, y: 0 };
-  private smoothTilt = { x: 0, y: 0 };
+  private smoothGUnit = new THREE.Vector3(0, -0.78, -0.6258).normalize();
+  private lastKeyDir = new THREE.Vector3(-0.26, 0.24, 0.935).normalize();
 
   constructor(canvas: HTMLCanvasElement, initialTheme: ThemeSpec) {
     this.currentTheme = initialTheme;
@@ -107,7 +120,7 @@ export class SceneRenderer {
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = initialTheme.exposure;
     this.renderer.shadowMap.enabled = true;
-    this.renderer.shadowMap.type = THREE.PCFShadowMap;
+    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 
     this.scene = new THREE.Scene();
     this.scene.background = new THREE.Color(initialTheme.floorBaseColor);
@@ -147,22 +160,29 @@ export class SceneRenderer {
       initialTheme.keyLightColor,
       initialTheme.keyLightIntensity,
     );
-    this.keyLight.position.copy(this.baseKeyPos);
+    this.keyLight.position.copy(ROOM_KEY_DIR).multiplyScalar(11.5);
     this.keyLight.castShadow = Boolean(
       initialTheme.useHybridShadowMap || initialTheme.shapeKind === 'balloon',
     );
     this.keyLight.shadow.mapSize.set(2048, 2048);
-    this.keyLight.shadow.radius = 3.5;
-    this.keyLight.shadow.bias = -0.0002;
-    this.keyLight.shadow.normalBias = 0.008;
+    this.keyLight.shadow.radius = 3.2;
+    this.keyLight.shadow.bias = -0.0003;
+    this.keyLight.shadow.normalBias = 0.014;
     this.scene.add(this.keyLight);
 
     this.fillLight = new THREE.DirectionalLight(
       initialTheme.fillLightColor,
       initialTheme.fillLightIntensity,
     );
-    this.fillLight.position.copy(this.baseFillPos);
+    this.fillLight.position.copy(ROOM_FILL_DIR).multiplyScalar(9.5);
     this.scene.add(this.fillLight);
+
+    this.rimLight = new THREE.DirectionalLight(
+      initialTheme.rimLightColor,
+      initialTheme.rimLightIntensity,
+    );
+    this.rimLight.position.copy(ROOM_RIM_DIR).multiplyScalar(10.0);
+    this.scene.add(this.rimLight);
 
     this.scene.add(this.boxGroup);
     this.scene.add(this.itemsGroup);
@@ -174,6 +194,10 @@ export class SceneRenderer {
 
   getBounds(): BoundsSize {
     return { ...this.bounds };
+  }
+
+  getKeyLightDirection(): { x: number; y: number; z: number } {
+    return { x: this.lastKeyDir.x, y: this.lastKeyDir.y, z: this.lastKeyDir.z };
   }
 
   private recomputeBounds(): void {
@@ -196,14 +220,14 @@ export class SceneRenderer {
       depth,
     };
 
-    const sx = this.bounds.halfW * 1.45;
-    const sy = this.bounds.halfH * 1.45;
-    this.keyLight.shadow.camera.left = -sx;
-    this.keyLight.shadow.camera.right = sx;
-    this.keyLight.shadow.camera.top = sy;
-    this.keyLight.shadow.camera.bottom = -sy;
+    // Generous symmetric shadow frustum so dynamically rotating 360° shadows never clip at corners
+    const span = Math.max(this.bounds.halfW, this.bounds.halfH) * 1.65;
+    this.keyLight.shadow.camera.left = -span;
+    this.keyLight.shadow.camera.right = span;
+    this.keyLight.shadow.camera.top = span;
+    this.keyLight.shadow.camera.bottom = -span;
     this.keyLight.shadow.camera.near = 2;
-    this.keyLight.shadow.camera.far = 26;
+    this.keyLight.shadow.camera.far = 28;
     this.keyLight.shadow.camera.updateProjectionMatrix();
   }
 
@@ -255,33 +279,42 @@ export class SceneRenderer {
     const floorGeo = new THREE.PlaneGeometry(backW * FLOOR_BLEED, backH * FLOOR_BLEED);
     const id = this.currentTheme.id;
     const isVault = this.currentTheme.overlayLayout === 'vault';
-    const isMetalTray = id === 'ice' || id === 'bearings';
 
     let floorRoughness = 0.92;
     let floorMetalness = 0.02;
-    let floorEnv = 0.08;
+    let floorEnv = 0.1;
+    let floorBumpScale = 0.014;
+
     if (id === 'basketball') {
       floorRoughness = 0.58;
-      floorEnv = 0.16;
-    } else if (isMetalTray) {
+      floorEnv = 0.22;
+    } else if (id === 'ice') {
+      // Honed chilled dark slate / brushed steel bar counter (controlled satin sheen without bokeh glare)
+      floorRoughness = 0.84;
+      floorMetalness = 0.24;
+      floorEnv = 0.42;
+      floorBumpScale = 0.01;
+    } else if (id === 'bearings') {
       floorRoughness = 0.48;
       floorMetalness = 0.52;
-      floorEnv = 0.34;
+      floorEnv = 0.36;
     } else if (id === 'bulbs') {
       floorRoughness = 0.8;
       floorMetalness = 0.04;
       floorEnv = 0.12;
     } else if (id === 'marbles') {
-      floorRoughness = 0.72;
-      floorEnv = 0.12;
+      floorRoughness = 0.7;
+      floorEnv = 0.18;
     } else if (id === 'dice') {
-      floorRoughness = 0.94;
-      floorMetalness = 0.0;
-      floorEnv = 0.06;
+      // Mahjong wool felt table + satin rosewood border (roughnessMap differentiates felt vs wood vs center hub)
+      floorRoughness = 0.96;
+      floorMetalness = 0.02;
+      floorEnv = 0.24;
+      floorBumpScale = 0.022;
     } else if (id === 'bouncy') {
       floorRoughness = 0.44;
       floorMetalness = 0.08;
-      floorEnv = 0.22;
+      floorEnv = 0.26;
     } else if (id === 'paper') {
       floorRoughness = 0.88;
       floorMetalness = 0.0;
@@ -293,7 +326,7 @@ export class SceneRenderer {
     } else if (id === 'stone' || id === 'trio') {
       floorRoughness = 0.9;
       floorMetalness = 0.02;
-      floorEnv = 0.08;
+      floorEnv = 0.1;
     }
 
     const floorMat = isVault
@@ -307,6 +340,8 @@ export class SceneRenderer {
       : new THREE.MeshStandardMaterial({
           map: texSet.floorMap,
           roughnessMap: texSet.floorRoughnessMap ?? null,
+          bumpMap: texSet.floorBumpMap ?? null,
+          bumpScale: texSet.floorBumpMap ? floorBumpScale : 0,
           roughness: floorRoughness,
           metalness: floorMetalness,
           envMapIntensity: floorEnv,
@@ -339,6 +374,7 @@ export class SceneRenderer {
     this.bulbCapMat = null;
     this.bulbFilamentBaseMat = null;
     this.balloonTailMat = null;
+    this.iceInclusionMat = null;
     this.shardMats = [];
 
     for (const slot of this.sparkleSlots) {
@@ -359,7 +395,7 @@ export class SceneRenderer {
     this.activeShadowCaster = Boolean(theme.useHybridShadowMap || theme.shapeKind === 'balloon');
 
     if (theme.shapeKind === 'sphere' || theme.shapeKind === 'porcelain') {
-      this.activeGeos.main = this.track(new THREE.SphereGeometry(baseSize, 32, 24));
+      this.activeGeos.main = this.track(new THREE.SphereGeometry(baseSize, 36, 28));
 
       if (theme.id === 'tennis') {
         const mat = this.track(
@@ -369,10 +405,10 @@ export class SceneRenderer {
             bumpScale: 0.018,
             roughness: 0.92,
             metalness: 0.0,
-            sheen: 0.06,
-            sheenRoughness: 0.9,
-            sheenColor: new THREE.Color(0xb8cc38),
-            envMapIntensity: 0.26,
+            sheen: 0.12,
+            sheenRoughness: 0.85,
+            sheenColor: new THREE.Color(0xc5db42),
+            envMapIntensity: 0.28,
           }),
         );
         patchItemShadowShader(mat, this.shadowUniforms, 'item-tennis');
@@ -382,23 +418,25 @@ export class SceneRenderer {
           new THREE.MeshStandardMaterial({
             map: texSet.itemMap,
             bumpMap: texSet.itemBumpMap,
-            bumpScale: 0.024,
-            roughness: 0.74,
+            bumpScale: 0.025,
+            roughness: 0.72,
             metalness: 0.04,
-            envMapIntensity: 0.3,
+            envMapIntensity: 0.34,
           }),
         );
         patchItemShadowShader(mat, this.shadowUniforms, 'item-basketball');
         this.intactMats = [mat];
       } else if (theme.id === 'soccer') {
         const mat = this.track(
-          new THREE.MeshStandardMaterial({
+          new THREE.MeshPhysicalMaterial({
             map: texSet.itemMap,
             bumpMap: texSet.itemBumpMap,
-            bumpScale: 0.016,
-            roughness: 0.58,
-            metalness: 0.04,
-            envMapIntensity: 0.28,
+            bumpScale: 0.018,
+            roughness: 0.54,
+            metalness: 0.02,
+            clearcoat: 0.22,
+            clearcoatRoughness: 0.35,
+            envMapIntensity: 0.34,
           }),
         );
         patchItemShadowShader(mat, this.shadowUniforms, 'item-soccer');
@@ -410,12 +448,13 @@ export class SceneRenderer {
           const mat = this.track(
             new THREE.MeshPhysicalMaterial({
               map: maps[i],
-              roughness: 0.025,
-              metalness: 0.03,
+              roughness: 0.022,
+              metalness: 0.02,
+              ior: 1.52,
               clearcoat: 1.0,
-              clearcoatRoughness: 0.015,
+              clearcoatRoughness: 0.012,
               reflectivity: 1.0,
-              envMapIntensity: 2.1,
+              envMapIntensity: 2.15,
             }),
           );
           patchItemShadowShader(mat, this.shadowUniforms, 'item-marbles');
@@ -427,10 +466,10 @@ export class SceneRenderer {
               bumpMap: texSet.crackedBumpMap,
               bumpScale: 0.02,
               roughness: 0.14,
-              metalness: 0.03,
+              metalness: 0.02,
               clearcoat: 0.9,
               clearcoatRoughness: 0.08,
-              envMapIntensity: 1.4,
+              envMapIntensity: 1.45,
             }),
           );
           patchItemShadowShader(cMat, this.shadowUniforms, 'item-marbles-cracked');
@@ -478,9 +517,10 @@ export class SceneRenderer {
               roughnessMap: texSet.itemRoughnessMap,
               roughness: 0.18,
               metalness: 0.0,
+              ior: 1.54,
               clearcoat: 1.0,
-              clearcoatRoughness: 0.04,
-              envMapIntensity: 1.15,
+              clearcoatRoughness: 0.035,
+              envMapIntensity: 1.22,
             }),
           );
           patchItemShadowShader(mat, this.shadowUniforms, 'item-porcelain');
@@ -496,7 +536,7 @@ export class SceneRenderer {
               metalness: 0.0,
               clearcoat: 0.85,
               clearcoatRoughness: 0.08,
-              envMapIntensity: 1.05,
+              envMapIntensity: 1.08,
             }),
           );
           patchItemShadowShader(cMat, this.shadowUniforms, 'item-porcelain-cracked');
@@ -513,8 +553,8 @@ export class SceneRenderer {
               roughness: 0.16,
               metalness: 0.02,
               clearcoat: 0.94,
-              clearcoatRoughness: 0.06,
-              envMapIntensity: 1.28,
+              clearcoatRoughness: 0.05,
+              envMapIntensity: 1.32,
             }),
           );
           patchItemShadowShader(mat, this.shadowUniforms, 'item-bouncy');
@@ -569,7 +609,7 @@ export class SceneRenderer {
           iridescence: 0.92,
           iridescenceIOR: 2.41,
           iridescenceThicknessRange: [150, 620],
-          envMapIntensity: 2.35,
+          envMapIntensity: 2.45,
         }),
       );
       patchItemShadowShader(mat, this.shadowUniforms, 'item-diamonds');
@@ -586,11 +626,11 @@ export class SceneRenderer {
           bumpScale: 0.026,
           roughnessMap: texSet.itemRoughnessMap,
           color: 0xfad96b,
-          metalness: 0.94,
+          metalness: 0.95,
           roughness: 0.2,
-          clearcoat: 0.18,
-          clearcoatRoughness: 0.14,
-          envMapIntensity: 1.45,
+          clearcoat: 0.22,
+          clearcoatRoughness: 0.12,
+          envMapIntensity: 1.55,
         }),
       );
       patchItemShadowShader(mat, this.shadowUniforms, 'item-gold');
@@ -653,13 +693,13 @@ export class SceneRenderer {
           new THREE.MeshPhysicalMaterial({
             color: col,
             emissive: col.clone().multiplyScalar(0.08),
-            roughness: 0.26,
+            roughness: 0.24,
             metalness: 0.0,
-            clearcoat: 0.65,
-            clearcoatRoughness: 0.16,
-            sheen: 0.38,
+            clearcoat: 0.7,
+            clearcoatRoughness: 0.14,
+            sheen: 0.4,
             sheenColor: new THREE.Color(0xffffff),
-            envMapIntensity: 0.88,
+            envMapIntensity: 0.92,
           }),
         );
         patchItemShadowShader(mat, this.shadowUniforms, 'item-balloons');
@@ -678,18 +718,23 @@ export class SceneRenderer {
       this.activeGeos.main = this.track(createCasinoDiceGeometry(baseSize * 1.66));
       const maps = texSet.itemMaps ?? [];
       const bMaps = texSet.itemBumpMaps ?? [];
+      const rMaps = texSet.itemRoughnessMaps ?? [];
       const faceMats: ItemMat[] = [];
       for (let i = 0; i < 6; i++) {
+        // Glossy warm-ivory Chinese Mahjong melamine resin with deep recessed satin pips
         const mat = this.track(
           new THREE.MeshPhysicalMaterial({
             map: maps[i],
             bumpMap: bMaps[i],
-            bumpScale: 0.018,
-            roughness: 0.12,
-            metalness: 0.04,
+            bumpScale: 0.026,
+            roughnessMap: rMaps[i],
+            roughness: 0.85,
+            metalness: 0.0,
+            ior: 1.52,
             clearcoat: 1.0,
-            clearcoatRoughness: 0.04,
-            envMapIntensity: 1.35,
+            clearcoatRoughness: 0.032,
+            specularIntensity: 0.92,
+            envMapIntensity: 1.22,
           }),
         );
         patchItemShadowShader(mat, this.shadowUniforms, 'item-dice');
@@ -697,26 +742,51 @@ export class SceneRenderer {
       }
       this.intactMats = [faceMats];
     } else if (theme.shapeKind === 'ice') {
-      this.activeGeos.main = this.track(createIceCubeGeometry(baseSize * 1.72));
+      const iceEdge = baseSize * 1.72;
+      for (let v = 0; v < 3; v++) {
+        this.activeGeos[`ice${v}`] = this.track(createIceCubeGeometry(iceEdge, v));
+        this.activeGeos[`iceCore${v}`] = this.track(createIceInclusionsGeometry(iceEdge, v));
+      }
+
+      // Physically based crystal-clear cocktail ice: real Snell refraction (IOR 1.31),
+      // clean glacial aqua Beer-Lambert absorption, chromatic dispersion, and wet meltwater clearcoat film
       const mat = this.track(
         new THREE.MeshPhysicalMaterial({
-          map: texSet.itemMap,
-          color: 0xd2f1ff,
+          color: 0xffffff,
           bumpMap: texSet.itemBumpMap,
-          bumpScale: 0.014,
+          bumpScale: 0.009,
           roughnessMap: texSet.itemRoughnessMap,
-          roughness: 0.08,
-          metalness: 0.04,
+          roughness: 0.5,
+          metalness: 0.0,
+          transmission: 0.98,
+          ior: 1.31,
+          thickness: baseSize * 1.95,
+          attenuationColor: new THREE.Color(0xbcecff),
+          attenuationDistance: baseSize * 7.2,
+          dispersion: 0.36,
           clearcoat: 1.0,
-          clearcoatRoughness: 0.02,
-          transparent: true,
-          opacity: 0.44,
-          depthWrite: false,
-          envMapIntensity: 2.35,
+          clearcoatRoughness: 0.014,
+          specularIntensity: 1.0,
+          specularColor: new THREE.Color(0xffffff),
+          envMapIntensity: 1.38,
+          transparent: false,
         }),
       );
-      patchItemShadowShader(mat, this.shadowUniforms, 'item-ice');
       this.intactMats = [mat];
+
+      // Delicate suspended internal trapped air micro-bubbles & fracture facets (never milky)
+      this.iceInclusionMat = this.track(
+        new THREE.MeshPhysicalMaterial({
+          color: 0xe6f8ff,
+          roughness: 0.22,
+          metalness: 0.0,
+          transparent: true,
+          opacity: 0.18,
+          depthWrite: false,
+          side: THREE.DoubleSide,
+          envMapIntensity: 1.5,
+        }),
+      );
     } else if (theme.shapeKind === 'paper') {
       const maps = texSet.itemMaps ?? [];
       for (let i = 0; i < 3; i++) {
@@ -739,7 +809,7 @@ export class SceneRenderer {
       const bMaps = texSet.itemBumpMaps ?? [];
       const rMaps = texSet.itemRoughnessMaps ?? [];
       this.activeGeos.paper0 = this.track(createCrumpledPaperGeometry(baseSize, 0));
-      this.activeGeos.sphere = this.track(new THREE.SphereGeometry(baseSize, 32, 24));
+      this.activeGeos.sphere = this.track(new THREE.SphereGeometry(baseSize, 34, 26));
 
       const paperMat = this.track(
         new THREE.MeshStandardMaterial({
@@ -748,7 +818,7 @@ export class SceneRenderer {
           bumpScale: 0.02,
           roughness: 0.96,
           metalness: 0.0,
-          envMapIntensity: 0.08,
+          envMapIntensity: 0.1,
         }),
       );
       patchItemShadowShader(paperMat, this.shadowUniforms, 'item-trio-paper');
@@ -759,9 +829,9 @@ export class SceneRenderer {
           bumpMap: bMaps[1],
           bumpScale: 0.016,
           roughnessMap: rMaps[0],
-          roughness: 0.6,
+          roughness: 0.58,
           metalness: 0.02,
-          envMapIntensity: 0.28,
+          envMapIntensity: 0.32,
         }),
       );
       patchItemShadowShader(woodMat, this.shadowUniforms, 'item-trio-wood');
@@ -774,7 +844,7 @@ export class SceneRenderer {
           roughnessMap: rMaps[1],
           roughness: 0.9,
           metalness: 0.02,
-          envMapIntensity: 0.14,
+          envMapIntensity: 0.16,
         }),
       );
       patchItemShadowShader(stoneMat, this.shadowUniforms, 'item-trio-stone');
@@ -782,7 +852,6 @@ export class SceneRenderer {
       this.intactMats = [paperMat, woodMat, stoneMat];
     }
 
-    // Build shared shard/confetti geometry & materials when fragile
     if (theme.fragile) {
       const sk: ShardKind = theme.fragile.shardKind;
       this.activeGeos.shard = this.track(createShardGeometry(baseSize, sk));
@@ -805,17 +874,19 @@ export class SceneRenderer {
       } else if (sk === 'ice') {
         const sMat = this.track(
           new THREE.MeshPhysicalMaterial({
-            color: 0xc8ecff,
-            roughness: 0.08,
-            metalness: 0.04,
+            color: 0xffffff,
+            roughness: 0.05,
+            metalness: 0.0,
+            transmission: 0.92,
+            ior: 1.31,
+            thickness: baseSize * 0.9,
+            attenuationColor: new THREE.Color(0x90ddf7),
+            attenuationDistance: baseSize * 4.5,
             clearcoat: 1.0,
-            transparent: true,
-            opacity: 0.48,
-            depthWrite: false,
-            envMapIntensity: 2.1,
+            clearcoatRoughness: 0.015,
+            envMapIntensity: 1.85,
           }),
         );
-        patchItemShadowShader(sMat, this.shadowUniforms, 'item-shard-ice');
         this.shardMats = [sMat];
       } else if (sk === 'ceramic') {
         for (const c of PORCELAIN_SHARD_COLORS) {
@@ -861,7 +932,7 @@ export class SceneRenderer {
       const mesh = new THREE.Mesh(this.activeGeos.shard, mat);
       mesh.scale.setScalar(meta.scale);
       mesh.castShadow = cast;
-      mesh.receiveShadow = cast;
+      mesh.receiveShadow = theme.shapeKind !== 'ice' && cast;
       return { meta, object: mesh, swappableMesh: mesh };
     }
 
@@ -871,6 +942,28 @@ export class SceneRenderer {
       mesh.castShadow = cast;
       mesh.receiveShadow = cast;
       return { meta, object: mesh };
+    }
+
+    if (theme.shapeKind === 'ice') {
+      const v = meta.variantIndex % 3;
+      const group = new THREE.Group();
+      const outerMesh = new THREE.Mesh(this.activeGeos[`ice${v}`], this.intactMats[0] as ItemMat);
+      outerMesh.castShadow = cast;
+      // Keep refractive crystal clear of opaque self-shadow smudges; floor receives soft translucent shadow + caustics
+      outerMesh.receiveShadow = false;
+      outerMesh.renderOrder = 2;
+
+      if (this.iceInclusionMat && this.activeGeos[`iceCore${v}`]) {
+        const innerMesh = new THREE.Mesh(this.activeGeos[`iceCore${v}`], this.iceInclusionMat);
+        innerMesh.castShadow = false;
+        innerMesh.receiveShadow = false;
+        innerMesh.renderOrder = 1;
+        group.add(innerMesh);
+      }
+
+      group.add(outerMesh);
+      group.scale.setScalar(meta.scale);
+      return { meta, object: group, swappableMesh: outerMesh };
     }
 
     if (theme.shapeKind === 'bulb') {
@@ -960,15 +1053,20 @@ export class SceneRenderer {
     this.keyLight.castShadow = enableShadowMap;
     this.keyLight.shadow.intensity =
       theme.id === 'ice'
-        ? 0.56
+        ? 0.34
         : theme.id === 'balloons'
-          ? 0.52
+          ? 0.48
           : theme.id === 'bulbs'
-            ? 0.72
-            : 1.0;
+            ? 0.7
+            : theme.id === 'dice'
+              ? 0.88
+              : 1.0;
 
     this.fillLight.color.setHex(theme.fillLightColor);
     this.fillLight.intensity = theme.fillLightIntensity;
+
+    this.rimLight.color.setHex(theme.rimLightColor);
+    this.rimLight.intensity = theme.rimLightIntensity;
 
     this.renderer.toneMappingExposure = theme.exposure;
     this.bloomPass.strength = theme.bloomStrength;
@@ -991,6 +1089,8 @@ export class SceneRenderer {
     this.shadowUniforms.uItemRefRadius.value = baseSize;
     this.shadowUniforms.uShadowTint.value.setHex(theme.shadowTint);
     this.shadowUniforms.uBounceColor.value.setHex(theme.bounceColor);
+    this.shadowUniforms.uCausticStrength.value = theme.causticStrength ?? 0.0;
+    this.shadowUniforms.uCausticColor.value.setHex(theme.causticColor ?? 0x9be6ff);
     this.shadowUniforms.uFloorZ.value = -this.bounds.depth * 0.5;
     this.shadowUniforms.uBoxDepth.value = this.bounds.depth;
 
@@ -1002,7 +1102,6 @@ export class SceneRenderer {
       this.addBodyMesh(meta);
     }
 
-    // Restrained delicate micro-glint sprites on top of HDR bloom for Diamonds
     if (theme.id === 'diamonds' && texSet.sparkleMap && bodyMeta.length > 0) {
       const glintCount = Math.min(8, bodyMeta.length);
       for (let i = 0; i < glintCount; i++) {
@@ -1067,7 +1166,8 @@ export class SceneRenderer {
 
   render(
     physics: PhysicsWorld,
-    tilt: { x: number; y: number },
+    gravityUnit: Vec3Like,
+    dtSec: number,
     timeSec: number,
     recoil: { x: number; y: number; z: number } = { x: 0, y: 0, z: 0 },
   ): void {
@@ -1092,7 +1192,6 @@ export class SceneRenderer {
           item.object.scale.setScalar(m.scale);
         }
 
-        // Dynamic filament warmth shimmer for Edison bulbs
         if (item.filamentMat) {
           const spd = b.velocity.length();
           const pulse = 1.95 + Math.min(1.1, spd * 0.14) + Math.sin(timeSec * 7.5 + m.id) * 0.18;
@@ -1110,14 +1209,21 @@ export class SceneRenderer {
       }
     }
 
-    // Smooth camera parallax + physically coherent world-fixed light & HDR dome rotation
-    const clampedTx = Math.max(-1, Math.min(1, tilt.x));
-    const clampedTy = Math.max(-1, Math.min(1, tilt.y));
-    this.smoothTilt.x += (clampedTx - this.smoothTilt.x) * 0.22;
-    this.smoothTilt.y += (clampedTy - this.smoothTilt.y) * 0.22;
+    // Smooth 3D Earth-gravity unit vector for silk-smooth parallax & world-locked illumination
+    const safeDt = Math.min(0.05, Math.max(0.001, dtSec));
+    const lightAlpha = 1 - Math.exp(-safeDt / 0.055);
+    this.smoothGUnit.x += (gravityUnit.x - this.smoothGUnit.x) * lightAlpha;
+    this.smoothGUnit.y += (gravityUnit.y - this.smoothGUnit.y) * lightAlpha;
+    this.smoothGUnit.z += (gravityUnit.z - this.smoothGUnit.z) * lightAlpha;
+    if (this.smoothGUnit.lengthSq() > 0.0001) {
+      this.smoothGUnit.normalize();
+    } else {
+      this.smoothGUnit.set(0, 0, -1);
+    }
 
-    this.parallax.x = this.smoothTilt.x * 0.25;
-    this.parallax.y = this.smoothTilt.y * 0.21;
+    // Subtle stereoscopic window parallax
+    this.parallax.x = this.smoothGUnit.x * 0.28;
+    this.parallax.y = this.smoothGUnit.y * 0.24;
 
     this.camera.position.set(
       this.parallax.x + recoil.x,
@@ -1126,35 +1232,70 @@ export class SceneRenderer {
     );
     this.camera.lookAt(0, 0, -this.bounds.depth * 0.25);
 
-    const rotX = this.smoothTilt.y * 0.32;
-    const rotY = -this.smoothTilt.x * 0.32;
-    this.scene.environmentRotation.set(rotX, rotY, 0);
+    // True world-locked studio lighting: real-world UP = -gravityUnit.
+    // As phone tilts in any 360° direction, ceiling key light, rim light, fill light,
+    // hemisphere sky axis, and full HDR IBL dome rotate coherently so light sweeps across
+    // every surface and shadows naturally stretch downhill!
+    this.tmpUp.set(-this.smoothGUnit.x, -this.smoothGUnit.y, Math.max(0.24, -this.smoothGUnit.z));
+    this.tmpUp.normalize();
+    this.tmpQuat.setFromUnitVectors(ROOM_DEFAULT_UP, this.tmpUp);
 
-    this.tmpEuler.set(rotX, rotY, 0);
-    this.keyLight.position.copy(this.baseKeyPos).applyEuler(this.tmpEuler);
-    this.fillLight.position.copy(this.baseFillPos).applyEuler(this.tmpEuler);
+    // Rotate full HDRI studio environment dome seamlessly with phone orientation
+    this.scene.environmentRotation.setFromQuaternion(this.tmpQuat);
 
-    // Sync analytical raytraced shadow & multi-body crevice AO uniforms
-    this.shadowUniforms.uKeyDir.value.copy(this.keyLight.position).normalize();
+    // Rotate 3-point light rig with world orientation while keeping key light in front of tray floor
+    this.tmpKeyDir.copy(ROOM_KEY_DIR).applyQuaternion(this.tmpQuat);
+    if (this.tmpKeyDir.z < 0.34) {
+      this.tmpKeyDir.z = 0.34;
+    }
+    this.tmpKeyDir.normalize();
+    this.lastKeyDir.copy(this.tmpKeyDir);
+
+    this.tmpFillDir.copy(ROOM_FILL_DIR).applyQuaternion(this.tmpQuat);
+    if (this.tmpFillDir.z < 0.18) {
+      this.tmpFillDir.z = 0.18;
+    }
+    this.tmpFillDir.normalize();
+
+    this.tmpRimDir.copy(ROOM_RIM_DIR).applyQuaternion(this.tmpQuat);
+    if (this.tmpRimDir.z < 0.16) {
+      this.tmpRimDir.z = 0.16;
+    }
+    this.tmpRimDir.normalize();
+
+    this.keyLight.position.copy(this.tmpKeyDir).multiplyScalar(11.5);
+    this.fillLight.position.copy(this.tmpFillDir).multiplyScalar(9.5);
+    this.rimLight.position.copy(this.tmpRimDir).multiplyScalar(10.0);
+    this.hemiLight.position.copy(this.tmpUp);
+
+    // Sync analytical raytraced shadow, refractive caustic & multi-body crevice AO uniforms
+    this.shadowUniforms.uKeyDir.value.copy(this.tmpKeyDir);
     this.shadowUniforms.uFloorZ.value = -this.bounds.depth * 0.5;
     this.shadowUniforms.uBoxDepth.value = this.bounds.depth;
     this.shadowUniforms.uBodyCount.value = aoCount;
 
-    // Subtle diamond scintillation sprites
+    // Subtle diamond scintillation sprites reacting to dynamic light & angular motion
     for (let i = 0; i < this.sparkleSlots.length; i++) {
       const slot = this.sparkleSlots[i];
       const item = this.itemsById.get(slot.bodyId);
-      const b = item
-        ? bodies.find((_, idx) => metas[idx].id === slot.bodyId)
-        : undefined;
+      const b = item ? bodies.find((_, idx) => metas[idx].id === slot.bodyId) : undefined;
       if (!b) continue;
 
       const angSpeed = b.angularVelocity.length();
       const pulse = Math.pow(
-        Math.max(0, Math.sin(timeSec * slot.speed + slot.phase + b.quaternion.x * 4 + tilt.x * 3)),
+        Math.max(
+          0,
+          Math.sin(
+            timeSec * slot.speed +
+              slot.phase +
+              b.quaternion.x * 4 +
+              this.tmpKeyDir.x * 3.5 +
+              this.tmpKeyDir.y * 2.5,
+          ),
+        ),
         8,
       );
-      const boost = Math.min(1, 0.22 + angSpeed * 0.25 + Math.hypot(tilt.x, tilt.y) * 0.25);
+      const boost = Math.min(1, 0.22 + angSpeed * 0.25 + Math.hypot(this.smoothGUnit.x, this.smoothGUnit.y) * 0.25);
       const alpha = Math.min(0.68, pulse * boost);
       const mat = slot.sprite.material as THREE.SpriteMaterial;
       mat.opacity = alpha;

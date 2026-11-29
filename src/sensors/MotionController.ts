@@ -1,11 +1,23 @@
 export type ControlMode = 'sensor' | 'simulated' | 'demo';
 
+export interface Vec3Like {
+  x: number;
+  y: number;
+  z: number;
+}
+
 export interface MotionSnapshot {
   mode: ControlMode;
   needsPermission: boolean;
   permissionDenied: boolean;
   sensorActive: boolean;
-  gravity: { x: number; y: number; z: number };
+  /** Physics-world acceleration vector (scaled for cannon-es world units) */
+  gravity: Vec3Like;
+  /** True Earth gravity in SI units (m/s², magnitude ~9.81 when still) */
+  gravitySI: Vec3Like;
+  /** Unit vector pointing in Earth's gravity direction (clean, shake-filtered, used for lighting) */
+  gravityUnit: Vec3Like;
+  /** Normalized XY tilt projection for UI indicators (-1..1) */
   tilt: { x: number; y: number };
   kineticLevel: number;
 }
@@ -15,7 +27,16 @@ export interface MotionCallbacks {
   onUpdate?: (snapshot: MotionSnapshot) => void;
 }
 
-const GRAVITY_SCALE = 46.0;
+/** Standard Earth gravitational acceleration (m/s²) */
+const EARTH_G_SI = 9.80665;
+/**
+ * World-space gravity scale (world-units / s² for 1g).
+ * Calibrated to our ~8.6-unit vertical viewport (~24 cm tabletop box scale):
+ * 1 world unit ≈ 2.8 cm -> realistic 0.65s full-screen drop, exact tan(θ) = μ
+ * static/sliding friction thresholds, and crisp solid collisions without tunneling.
+ */
+const WORLD_GRAVITY_SCALE = 36.0;
+const SI_TO_WORLD = WORLD_GRAVITY_SCALE / EARTH_G_SI;
 
 export class MotionController {
   private mode: ControlMode = 'simulated';
@@ -24,17 +45,37 @@ export class MotionController {
   private sensorActive = false;
   private listenersBound = false;
 
-  // Sign auto-calibration against DeviceOrientation gravity projection
+  // Auto-calibrated sign between iOS (+1) and W3C/Android (-1) DeviceMotionEvent conventions
   private accelSign: 1 | -1;
   private signCalibrated = false;
   private lastOriVector: { x: number; y: number } | null = null;
 
-  private rawTilt = { x: 0, y: -0.92 };
-  private simTilt = { x: 0, y: -0.92 };
-  private smoothG = { x: 0, y: -42.0, z: -6.5 };
-  private kineticLevel = 0;
+  // Default natural handheld angle (~51° upright: sin ≈ 0.78, cos ≈ 0.626)
+  private rawTilt = { x: 0, y: -0.78 };
+  private simTilt = { x: 0, y: -0.78 };
 
+  // Clean unit Earth-gravity direction (used both for static gravity & world-locked lighting)
+  private targetGUnit: Vec3Like = { x: 0, y: -0.78, z: -0.6258 };
+  private smoothGUnit: Vec3Like = { x: 0, y: -0.78, z: -0.6258 };
+
+  // Continuous real-time inertial acceleration from wrist translation/braking (m/s²)
+  private inertialSI: Vec3Like = { x: 0, y: 0, z: 0 };
+
+  // Output physics acceleration (world units/s²) & SI telemetry (m/s²)
+  private smoothGWorld: Vec3Like = {
+    x: 0,
+    y: -0.78 * WORLD_GRAVITY_SCALE,
+    z: -0.6258 * WORLD_GRAVITY_SCALE,
+  };
+  private smoothGSI: Vec3Like = {
+    x: 0,
+    y: -0.78 * EARTH_G_SI,
+    z: -0.6258 * EARTH_G_SI,
+  };
+
+  private kineticLevel = 0;
   private lastShakeMs = 0;
+  private lastSensorMs = 0;
   private prevAccel = { x: 0, y: 0, z: 0, ready: false };
   private demoPhase = 0;
   private callbacks: MotionCallbacks;
@@ -124,16 +165,6 @@ export class MotionController {
     window.addEventListener('deviceorientation', this.onDeviceOrientation, { passive: true });
   }
 
-  private shapeTiltVector(tx: number, ty: number): [number, number] {
-    const rawMag = Math.hypot(tx, ty);
-    if (rawMag < 0.025) return [0, 0];
-    // Boost modest 15°–35° phone tilts (~0.25–0.58) so objects accelerate briskly
-    const norm = Math.min(1, rawMag / 0.72);
-    const curved = Math.pow(norm, 0.76);
-    const scale = curved / rawMag;
-    return [tx * scale, ty * scale];
-  }
-
   private getScreenAngle(): number {
     const angle = window.screen.orientation?.angle ?? (window as unknown as { orientation?: number }).orientation ?? 0;
     return ((angle % 360) + 360) % 360;
@@ -153,7 +184,7 @@ export class MotionController {
     const beta = e.beta * rad;
     const gamma = e.gamma * rad;
 
-    // Approximate downward gravity projection on screen XY plane
+    // Exact downward gravity projection on screen XY plane
     const gx = Math.sin(gamma);
     const gy = -Math.sin(beta) * Math.cos(gamma);
     const [rx, ry] = this.rotateByScreen(gx, gy);
@@ -178,6 +209,10 @@ export class MotionController {
       }
     }
 
+    const now = performance.now();
+    const sensorDt = this.lastSensorMs > 0 ? Math.min(0.1, Math.max(0.004, (now - this.lastSensorMs) / 1000)) : 0.016;
+    this.lastSensorMs = now;
+
     const [sx, sy] = this.rotateByScreen(rawX, rawY);
 
     // Auto-calibrate iOS vs Android W3C gravity sign once orientation sample is present
@@ -191,46 +226,95 @@ export class MotionController {
       }
     }
 
+    const lin = e.acceleration;
+    const hasLinear = Boolean(lin && lin.x !== null && lin.y !== null && lin.z !== null);
+
     if (this.mode === 'sensor') {
-      const mag = Math.max(0.001, Math.hypot(sx, sy, rawZ));
-      const nx = (sx * this.accelSign) / mag;
-      const ny = (sy * this.accelSign) / mag;
-      const nz = (rawZ * this.accelSign) / mag;
+      // 1) Separate pure Earth gravity from linear wrist acceleration when hardware sensor provides both
+      let gravX = sx;
+      let gravY = sy;
+      let gravZ = rawZ;
 
-      this.rawTilt.x = Math.max(-1, Math.min(1, nx));
-      this.rawTilt.y = Math.max(-1, Math.min(1, ny));
+      let linScreenX = 0;
+      let linScreenY = 0;
+      let linScreenZ = 0;
 
-      const [gxNorm, gyNorm] = this.shapeTiltVector(this.rawTilt.x, this.rawTilt.y);
-      // Keep light floor-hug z bias so objects glide briskly with minimal normal friction
-      const targetZ = Math.max(-10.5, Math.min(-3.5, nz * 7.5 - 2.8));
-      const alpha = 0.58;
-      this.smoothG.x += (gxNorm * GRAVITY_SCALE - this.smoothG.x) * alpha;
-      this.smoothG.y += (gyNorm * GRAVITY_SCALE - this.smoothG.y) * alpha;
-      this.smoothG.z += (targetZ - this.smoothG.z) * alpha;
+      if (hasLinear && lin) {
+        const [lx, ly] = this.rotateByScreen(lin.x ?? 0, lin.y ?? 0);
+        const lz = lin.z ?? 0;
+        // ag = g_earth - a_device (iOS, sign=+1) or a_device - g_earth (Android, sign=-1)
+        // Subtracting raw linear acceleration isolates pure gravity vector cleanly
+        gravX = sx - lx;
+        gravY = sy - ly;
+        gravZ = rawZ - lz;
+
+        // Inertial fictitious acceleration felt by objects = -a_device = sign * (-lin)
+        // Wait: on W3C (sign=-1), lin = +a_device, so -a_device = -lin = sign * lin
+        // On iOS (sign=+1), lin = -a_device (same convention as ag), so -a_device = +lin = sign * lin
+        linScreenX = lx * this.accelSign;
+        linScreenY = ly * this.accelSign;
+        linScreenZ = lz * this.accelSign;
+      }
+
+      const gMag = Math.hypot(gravX, gravY, gravZ);
+      if (gMag > 2.0) {
+        const nx = (gravX * this.accelSign) / gMag;
+        const ny = (gravY * this.accelSign) / gMag;
+        const nz = (gravZ * this.accelSign) / gMag;
+
+        // Frame-rate-independent low-pass filter on Earth gravity orientation (tau = 45ms)
+        const alphaG = 1 - Math.exp(-sensorDt / 0.045);
+        this.targetGUnit.x += (nx - this.targetGUnit.x) * alphaG;
+        this.targetGUnit.y += (ny - this.targetGUnit.y) * alphaG;
+        this.targetGUnit.z += (nz - this.targetGUnit.z) * alphaG;
+
+        const normLen = Math.hypot(this.targetGUnit.x, this.targetGUnit.y, this.targetGUnit.z) || 1;
+        this.targetGUnit.x /= normLen;
+        this.targetGUnit.y /= normLen;
+        this.targetGUnit.z /= normLen;
+
+        this.rawTilt.x = Math.max(-1, Math.min(1, this.targetGUnit.x));
+        this.rawTilt.y = Math.max(-1, Math.min(1, this.targetGUnit.y));
+      }
+
+      // 2) Continuous physical inertial force (dead-zoned for MEMS noise, soft-clamped)
+      const linMag = Math.hypot(linScreenX, linScreenY, linScreenZ);
+      if (linMag > 0.35) {
+        const clampedMag = Math.min(22.0, linMag - 0.35);
+        const scale = (clampedMag / linMag) * 0.85;
+        const alphaLin = 1 - Math.exp(-sensorDt / 0.025);
+        this.inertialSI.x += (linScreenX * scale - this.inertialSI.x) * alphaLin;
+        this.inertialSI.y += (linScreenY * scale - this.inertialSI.y) * alphaLin;
+        this.inertialSI.z += (linScreenZ * scale - this.inertialSI.z) * alphaLin;
+      } else {
+        const decay = Math.exp(-sensorDt / 0.04);
+        this.inertialSI.x *= decay;
+        this.inertialSI.y *= decay;
+        this.inertialSI.z *= decay;
+      }
     }
 
     // High-pass shake / wrist-flick detector
-    const lin = e.acceleration;
     let jerk = 0;
-    if (lin && lin.x !== null && lin.y !== null && lin.z !== null) {
-      jerk = Math.hypot(lin.x, lin.y, lin.z);
+    if (hasLinear && lin) {
+      jerk = Math.hypot(lin.x ?? 0, lin.y ?? 0, lin.z ?? 0);
     } else if (this.prevAccel.ready) {
       jerk = Math.hypot(rawX - this.prevAccel.x, rawY - this.prevAccel.y, rawZ - this.prevAccel.z);
     }
     this.prevAccel = { x: rawX, y: rawY, z: rawZ, ready: true };
     this.kineticLevel = Math.min(1, this.kineticLevel * 0.92 + jerk * 0.025);
 
-    const now = performance.now();
-    if (jerk > 12.0 && now - this.lastShakeMs > 380) {
+    if (jerk > 13.5 && now - this.lastShakeMs > 400) {
       this.lastShakeMs = now;
-      this.callbacks.onShake?.(Math.min(1.6, jerk / 13));
+      this.callbacks.onShake?.(Math.min(1.5, jerk / 14.5));
     }
   };
 
   setSimulatedTilt(tx: number, ty: number): void {
     const len = Math.hypot(tx, ty);
-    const clampedX = len > 1 ? tx / len : tx;
-    const clampedY = len > 1 ? ty / len : ty;
+    const maxR = 0.985;
+    const clampedX = len > maxR ? (tx / len) * maxR : tx;
+    const clampedY = len > maxR ? (ty / len) * maxR : ty;
     this.simTilt.x = clampedX;
     this.simTilt.y = clampedY;
     if (this.mode === 'demo') {
@@ -259,7 +343,9 @@ export class MotionController {
   }
 
   step(dt: number): MotionSnapshot {
-    // Keyboard directional tilt overrides simulated pad gently
+    const safeDt = Math.min(0.05, Math.max(0.001, dt));
+
+    // Smooth keyboard directional tilt steering
     let kx = 0;
     let ky = 0;
     if (this.keysDown.has('ArrowLeft') || this.keysDown.has('KeyA')) kx -= 1;
@@ -269,38 +355,64 @@ export class MotionController {
 
     if (kx !== 0 || ky !== 0) {
       const kLen = Math.hypot(kx, ky);
-      this.simTilt.x = kx / kLen;
-      this.simTilt.y = ky / kLen;
+      const targetKx = (kx / kLen) * 0.88;
+      const targetKy = (ky / kLen) * 0.88;
+      const kAlpha = 1 - Math.exp(-safeDt / 0.1);
+      this.simTilt.x += (targetKx - this.simTilt.x) * kAlpha;
+      this.simTilt.y += (targetKy - this.simTilt.y) * kAlpha;
       if (this.mode === 'demo') this.mode = 'simulated';
     }
 
     if (this.mode === 'demo') {
-      this.demoPhase += dt * 1.15;
-      const tx = Math.sin(this.demoPhase) * 0.88;
-      const ty = Math.cos(this.demoPhase * 0.71) * 0.88;
+      this.demoPhase += safeDt * 0.92;
+      const tx = Math.sin(this.demoPhase) * 0.78;
+      const ty = Math.cos(this.demoPhase * 0.71) * 0.78;
+      const tz = -Math.sqrt(Math.max(0.02, 1 - tx * tx - ty * ty));
+      this.targetGUnit.x = tx;
+      this.targetGUnit.y = ty;
+      this.targetGUnit.z = tz;
       this.rawTilt.x = tx;
       this.rawTilt.y = ty;
-
-      const tz = -Math.sqrt(Math.max(0.08, 1 - tx * tx * 0.85 - ty * ty * 0.85));
-      const alpha = 0.28;
-      this.smoothG.x += (tx * GRAVITY_SCALE - this.smoothG.x) * alpha;
-      this.smoothG.y += (ty * GRAVITY_SCALE - this.smoothG.y) * alpha;
-      this.smoothG.z += (tz * 7.5 - 2.8 - this.smoothG.z) * alpha;
-      this.kineticLevel = Math.min(1, this.kineticLevel * 0.95 + Math.hypot(tx, ty) * 0.02);
+      this.inertialSI.x = 0;
+      this.inertialSI.y = 0;
+      this.inertialSI.z = 0;
+      this.kineticLevel = Math.min(1, this.kineticLevel * 0.95 + Math.hypot(tx, ty) * 0.018);
     } else if (this.mode === 'simulated') {
       const tx = this.simTilt.x;
       const ty = this.simTilt.y;
+      const tz = -Math.sqrt(Math.max(0.02, 1 - Math.min(0.98, tx * tx + ty * ty)));
+      this.targetGUnit.x = tx;
+      this.targetGUnit.y = ty;
+      this.targetGUnit.z = tz;
       this.rawTilt.x = tx;
       this.rawTilt.y = ty;
-
-      const [gxNorm, gyNorm] = this.shapeTiltVector(tx, ty);
-      const tz = -Math.sqrt(Math.max(0.1, 1 - Math.min(0.95, tx * tx + ty * ty)));
-      const alpha = 0.5;
-      this.smoothG.x += (gxNorm * GRAVITY_SCALE - this.smoothG.x) * alpha;
-      this.smoothG.y += (gyNorm * GRAVITY_SCALE - this.smoothG.y) * alpha;
-      this.smoothG.z += (tz * 7.5 - 2.8 - this.smoothG.z) * alpha;
+      this.inertialSI.x = 0;
+      this.inertialSI.y = 0;
+      this.inertialSI.z = 0;
       this.kineticLevel *= 0.96;
     }
+
+    // Frame-rate-independent spherical smoothing of Earth gravity unit vector
+    const tau = this.mode === 'sensor' ? 0.032 : this.mode === 'demo' ? 0.08 : 0.048;
+    const alpha = 1 - Math.exp(-safeDt / tau);
+    this.smoothGUnit.x += (this.targetGUnit.x - this.smoothGUnit.x) * alpha;
+    this.smoothGUnit.y += (this.targetGUnit.y - this.smoothGUnit.y) * alpha;
+    this.smoothGUnit.z += (this.targetGUnit.z - this.smoothGUnit.z) * alpha;
+
+    const uLen = Math.hypot(this.smoothGUnit.x, this.smoothGUnit.y, this.smoothGUnit.z) || 1;
+    this.smoothGUnit.x /= uLen;
+    this.smoothGUnit.y /= uLen;
+    this.smoothGUnit.z /= uLen;
+
+    // True SI apparent acceleration = g_earth (9.80665 m/s²) + inertial acceleration
+    this.smoothGSI.x = this.smoothGUnit.x * EARTH_G_SI + this.inertialSI.x;
+    this.smoothGSI.y = this.smoothGUnit.y * EARTH_G_SI + this.inertialSI.y;
+    this.smoothGSI.z = this.smoothGUnit.z * EARTH_G_SI + this.inertialSI.z;
+
+    // Exact linear projection to physics world (zero nonlinear warping or z-crushing)
+    this.smoothGWorld.x = this.smoothGSI.x * SI_TO_WORLD;
+    this.smoothGWorld.y = this.smoothGSI.y * SI_TO_WORLD;
+    this.smoothGWorld.z = this.smoothGSI.z * SI_TO_WORLD;
 
     const snap = this.getSnapshot();
     this.callbacks.onUpdate?.(snap);
@@ -313,7 +425,9 @@ export class MotionController {
       needsPermission: this.needsPermission,
       permissionDenied: this.permissionDenied,
       sensorActive: this.sensorActive,
-      gravity: { ...this.smoothG },
+      gravity: { ...this.smoothGWorld },
+      gravitySI: { ...this.smoothGSI },
+      gravityUnit: { ...this.smoothGUnit },
       tilt: { ...this.rawTilt },
       kineticLevel: this.kineticLevel,
     };

@@ -2,7 +2,7 @@
 
 [简体中文](README.md) · [Open the site](https://gravity-watch-face.xiaosang.cc/) · [GitHub](https://github.com/holynova/gravity-watch-face)
 
-Tilt your phone or drag the desktop gimbal to tumble 18 real-time 3D PBR physics scenes: alongside courts, gold bars, bulbs, dice, marbles, ice, and porcelain, explore Super Bouncy Balls, Crumpled Paper, Wood Spheres, Stone Spheres, and a mixed Paper · Wood · Stone lab tray.
+Tilt your phone or drag the desktop gimbal to tumble 12 curated 3D PBR physics scenes with tilt-driven dynamic lighting and realistic gravity: courts, diamonds, gold bars, white Mahjong dice on a felt Mahjong table, refractive crystal ice cubes, marbles, porcelain, balloons, Super Bounce, and a Paper · Wood · Stone mix.
 
 <img src="assets/screenshot.png" width="360" alt="Gravity playground on a phone">
 
