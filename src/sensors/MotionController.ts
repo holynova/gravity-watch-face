@@ -102,16 +102,22 @@ export class MotionController {
 
     window.addEventListener('keydown', this.handleKeyDown);
     window.addEventListener('keyup', this.handleKeyUp);
+    window.addEventListener('blur', this.clearKeys);
   }
 
   private handleKeyDown = (e: KeyboardEvent) => {
+    if (e.altKey || e.ctrlKey || e.metaKey) return;
     if (e.code === 'Space') {
+      if (e.target instanceof HTMLElement && e.target.closest('button, a, input')) return;
       e.preventDefault();
       this.callbacks.onShake?.(1.1);
       return;
     }
+    if (e.code.startsWith('Arrow')) e.preventDefault();
     this.keysDown.add(e.code);
   };
+
+  private clearKeys = () => this.keysDown.clear();
 
   private handleKeyUp = (e: KeyboardEvent) => {
     this.keysDown.delete(e.code);
@@ -440,6 +446,7 @@ export class MotionController {
   dispose(): void {
     window.removeEventListener('keydown', this.handleKeyDown);
     window.removeEventListener('keyup', this.handleKeyUp);
+    window.removeEventListener('blur', this.clearKeys);
     if (this.listenersBound) {
       window.removeEventListener('devicemotion', this.onDeviceMotion);
       window.removeEventListener('deviceorientation', this.onDeviceOrientation);

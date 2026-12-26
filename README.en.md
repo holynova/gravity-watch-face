@@ -2,23 +2,25 @@
 
 [简体中文](README.md) · [Open the site](https://gravity-watch-face.xiaosang.cc/) · [GitHub](https://github.com/holynova/gravity-watch-face)
 
-Tilt your phone or drag the desktop gimbal to tumble 12 curated 3D PBR physics scenes with tilt-driven dynamic lighting and realistic gravity: courts, diamonds, gold bars, white Mahjong dice on a felt Mahjong table, refractive crystal ice cubes, marbles, porcelain, balloons, Super Bounce, and a Paper · Wood · Stone mix.
+Gravity Watch opens on the tennis court. Tilt your phone, drag a ball, or press play to let the balls roll on their own. Select the scene name to see all 12 scenes or use the arrows to browse them one at a time.
 
-<img src="assets/screenshot.png" width="360" alt="Gravity playground on a phone">
+<img src="assets/screenshot.png" width="360" alt="Tennis court and scene picker on a phone">
 
-Features open-source CC0 recorded collision audio (Kenney Impact Sounds & Meta Open Sound), per-material haptics, unmistakable vector pictogram swatches, and one-tap Previous / Next scene controls.
+On desktop, use the arrow keys or WASD to steer gravity. Press `[` and `]` to switch scenes. Double-click an empty spot to shake the scene. Open settings to adjust tilt, toggle haptics, or reset the scene.
+
+Collision sounds come from Kenney Impact Sounds and Meta Open Sound (CC0). Direct links like [Diamonds](https://gravity-watch-face.xiaosang.cc/?theme=diamonds) still open the selected scene.
 
 ## Run locally
 
 ```sh
-npm install
-npm run dev
+pnpm install
+pnpm run dev
 ```
 
-For mobile sensor testing on your local network, run `npm run dev:https`.
+For mobile sensor testing on your local network, run `pnpm run dev:https`.
 
-Publish the Cloudflare Worker from `main` with `npm run deploy`.
+## Deployment
+
+Check Cloudflare Workers Builds after pushing to `main`. For a manual deployment, run `pnpm run build`, `pnpm run deploy:check`, and `pnpm exec wrangler deploy` from the same commit.
 
 <a href="https://gravity-watch-face.xiaosang.cc/"><img src="assets/qr.png" width="112" alt="Scan to open the site"></a>
-
-Cloudflare Workers Builds runs `npm run build` and deploys the production Worker after `git push origin main`.

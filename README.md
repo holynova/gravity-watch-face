@@ -2,23 +2,25 @@
 
 [English](README.en.md) · [打开网站](https://gravity-watch-face.xiaosang.cc/) · [GitHub](https://github.com/holynova/gravity-watch-face)
 
-转动手机，12 套精选物理场景即刻响应真实三维重力倾斜与动态光照：涵盖球场、钻石、金条、中式麻将桌与白骰、真实折射威士忌冰块、玻璃弹珠、青花瓷球、氦气气球、超级弹力球与「纸木石混合」。
+打开就是网球场。倾斜手机、拖动画面，或点播放让网球自动滚动。点顶部场景名可以在 12 个场景之间切换，也可以用两侧的箭头逐个浏览。
 
-<img src="assets/screenshot.png" width="360" alt="手机上的重力互动场景">
+<img src="assets/screenshot.png" width="360" alt="网球场首页和顶部场景切换按钮">
 
-内置 Kenney Impact Sounds 与 Meta Open Sound 开源拟音（CC0 实录音效）及分级触觉反馈；底栏换上辨识度更高的彩色矢量图标，并支持上一套 / 下一套快捷切换。
+在电脑上用方向键或 WASD 改变重力方向，按 `[` 和 `]` 切换场景。双击空白处摇一摇。点右上角的设置可以调整重力、震动或重置场景。
+
+碰撞音效取自 Kenney Impact Sounds 和 Meta Open Sound（CC0）。可用 [钻石库](https://gravity-watch-face.xiaosang.cc/?theme=diamonds) 等场景链接直接打开对应场景。
 
 ## 本地运行
 
 ```sh
-npm install
-npm run dev
+pnpm install
+pnpm run dev
 ```
 
-局域网真机测试运动传感器时，运行 `npm run dev:https`。
+局域网真机测试运动传感器时，运行 `pnpm run dev:https`。
 
-从主分支 `main` 运行 `npm run deploy`，发布到已配置的 Cloudflare Worker。
+## 发布
+
+推送到 `main` 后检查 Cloudflare Workers Builds 的部署状态。手动发布时，在同一提交上运行 `pnpm run build`、`pnpm run deploy:check` 和 `pnpm exec wrangler deploy`。
 
 <a href="https://gravity-watch-face.xiaosang.cc/"><img src="assets/qr.png" width="112" alt="扫码打开网站"></a>
-
-执行 `git push origin main` 后，Cloudflare Workers Builds 会运行 `npm run build`，并部署正式站。

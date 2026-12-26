@@ -972,9 +972,9 @@ export const THEMES_BY_ID: Record<ThemeId, ThemeSpec> = Object.fromEntries(
 ) as Record<ThemeId, ThemeSpec>;
 
 export function isThemeId(value: string | null | undefined): value is ThemeId {
-  return Boolean(value && value in THEMES_BY_ID);
+  return Boolean(value && Object.hasOwn(THEMES_BY_ID, value));
 }
 
 export function isVisibleThemeId(value: string | null | undefined): value is ThemeId {
-  return Boolean(value && value in THEMES_BY_ID && !THEMES_BY_ID[value as ThemeId].hidden);
+  return isThemeId(value) && !THEMES_BY_ID[value].hidden;
 }

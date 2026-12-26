@@ -11,39 +11,34 @@ function resolveInitialTheme(): ThemeId {
   const params = new URLSearchParams(window.location.search);
   const q = params.get('theme');
   if (isVisibleThemeId(q)) return q;
-  return 'diamonds';
+  return 'tennis';
 }
 
-const appShell = document.getElementById('appShell') as HTMLElement;
 const screenStage = document.getElementById('screenStage') as HTMLElement;
 const canvas = document.getElementById('physicsCanvas') as HTMLCanvasElement;
 const sensorCta = document.getElementById('sensorCta') as HTMLButtonElement;
-const sceneToast = document.getElementById('sceneToast') as HTMLElement;
-const mobileDock = document.getElementById('mobileDock') as HTMLElement;
-const mobilePrevBtn = document.getElementById('mobilePrevBtn') as HTMLButtonElement;
-const mobileNextBtn = document.getElementById('mobileNextBtn') as HTMLButtonElement;
-const mobileSwatches = document.getElementById('mobileSwatches') as HTMLElement;
-const mobileAudioBtn = document.getElementById('mobileAudioBtn') as HTMLButtonElement;
-const mobileHapticsBtn = document.getElementById('mobileHapticsBtn') as HTMLButtonElement;
-const mobileFullscreenBtn = document.getElementById('mobileFullscreenBtn') as HTMLButtonElement;
-
-const desktopThemes = document.getElementById('desktopThemes') as HTMLElement;
-const desktopPrevBtn = document.getElementById('desktopPrevBtn') as HTMLButtonElement;
-const desktopNextBtn = document.getElementById('desktopNextBtn') as HTMLButtonElement;
+const toolbar = document.getElementById('toolbar') as HTMLElement;
+const sceneBtn = document.getElementById('sceneBtn') as HTMLButtonElement;
+const scenePanel = document.getElementById('scenePanel') as HTMLElement;
+const settingsBtn = document.getElementById('settingsBtn') as HTMLButtonElement;
+const settingsPanel = document.getElementById('settingsPanel') as HTMLElement;
+const sceneName = document.getElementById('sceneName') as HTMLElement;
+const sceneIcon = document.getElementById('sceneIcon') as HTMLElement;
+const themes = document.getElementById('themes') as HTMLElement;
 const themeCounter = document.getElementById('themeCounter') as HTMLElement;
-const themeSubtitle = document.getElementById('themeSubtitle') as HTMLElement;
-const modeBadge = document.getElementById('modeBadge') as HTMLElement;
+const modeLabel = document.getElementById('modeLabel') as HTMLElement;
+const notice = document.getElementById('notice') as HTMLElement;
 const gyroPad = document.getElementById('gyroPad') as HTMLElement;
 const gyroPuck = document.getElementById('gyroPuck') as HTMLElement;
 const resetTiltBtn = document.getElementById('resetTiltBtn') as HTMLButtonElement;
 const shakeBtn = document.getElementById('shakeBtn') as HTMLButtonElement;
 const demoBtn = document.getElementById('demoBtn') as HTMLButtonElement;
+const compactAudioBtn = document.getElementById('compactAudioBtn') as HTMLButtonElement;
 const audioBtn = document.getElementById('audioBtn') as HTMLButtonElement;
 const hapticsBtn = document.getElementById('hapticsBtn') as HTMLButtonElement;
 const fullBleedBtn = document.getElementById('fullBleedBtn') as HTMLButtonElement;
 const resetBtn = document.getElementById('resetBtn') as HTMLButtonElement;
 const exitFullBleedBtn = document.getElementById('exitFullBleedBtn') as HTMLButtonElement;
-const telemetryText = document.getElementById('telemetryText') as HTMLElement;
 
 let activeThemeId: ThemeId = resolveInitialTheme();
 
@@ -74,65 +69,65 @@ const physics = new PhysicsWorld(
   },
 );
 
-let dimTimer: number | null = null;
-function wakeMobileDock(): void {
-  mobileDock.classList.remove('is-dimmed');
-  exitFullBleedBtn.classList.remove('is-dimmed');
-  if (dimTimer !== null) window.clearTimeout(dimTimer);
-  const delay = appShell.classList.contains('is-fullbleed') ? 2600 : 3600;
-  dimTimer = window.setTimeout(() => {
-    mobileDock.classList.add('is-dimmed');
-    if (appShell.classList.contains('is-fullbleed')) {
-      exitFullBleedBtn.classList.add('is-dimmed');
+const panels = new Map([
+  [sceneBtn, scenePanel],
+  [settingsBtn, settingsPanel],
+]);
+
+function closePanels(restoreFocus = false): void {
+  for (const [trigger, panel] of panels) {
+    if (panel.hidden) continue;
+    panel.hidden = true;
+    trigger.setAttribute('aria-expanded', 'false');
+    if (restoreFocus) trigger.focus({ preventScroll: true });
+  }
+}
+
+for (const [trigger, panel] of panels) {
+  trigger.addEventListener('click', () => {
+    const open = panel.hidden;
+    closePanels();
+    if (!open) return;
+    panel.hidden = false;
+    trigger.setAttribute('aria-expanded', 'true');
+    const current = panel.querySelector<HTMLElement>('[aria-pressed="true"]');
+    if (panel === scenePanel) current?.scrollIntoView({ block: 'nearest' });
+    if (trigger === settingsBtn) updateTiltPad(motion.getSnapshot());
+    if (trigger.matches(':focus-visible')) {
+      (panel === scenePanel ? current : panel.querySelector('button'))?.focus();
     }
-  }, delay);
-}
-
-let toastTimer: number | null = null;
-function showSceneToast(id: ThemeId): void {
-  const idx = VISIBLE_THEME_LIST.findIndex((t) => t.id === id);
-  const spec = THEMES_BY_ID[id];
-  sceneToast.innerHTML = `${getThemeIconSvg(id)}<span>${spec.labelZh}</span><span class="scene-toast-count">${idx + 1}/${VISIBLE_THEME_LIST.length}</span>`;
-  sceneToast.hidden = false;
-  sceneToast.classList.add('is-visible');
-  if (toastTimer !== null) window.clearTimeout(toastTimer);
-  toastTimer = window.setTimeout(() => {
-    sceneToast.classList.remove('is-visible');
-    toastTimer = window.setTimeout(() => {
-      sceneToast.hidden = true;
-    }, 240);
-  }, 1150);
-}
-
-const desktopButtons = new Map<ThemeId, HTMLButtonElement>();
-const mobileButtons = new Map<ThemeId, HTMLButtonElement>();
-
-for (const spec of VISIBLE_THEME_LIST) {
-  const iconSvg = getThemeIconSvg(spec.id);
-
-  const dBtn = document.createElement('button');
-  dBtn.type = 'button';
-  dBtn.className = 'theme-btn';
-  dBtn.dataset.theme = spec.id;
-  dBtn.setAttribute('role', 'tab');
-  dBtn.innerHTML = `<span class="theme-swatch-dot">${iconSvg}</span><span>${spec.labelZh}</span>`;
-  dBtn.addEventListener('click', () => selectTheme(spec.id, true));
-  desktopThemes.appendChild(dBtn);
-  desktopButtons.set(spec.id, dBtn);
-
-  const mBtn = document.createElement('button');
-  mBtn.type = 'button';
-  mBtn.className = 'mobile-swatch';
-  mBtn.dataset.theme = spec.id;
-  mBtn.setAttribute('aria-label', spec.labelZh);
-  mBtn.title = spec.labelZh;
-  mBtn.innerHTML = iconSvg;
-  mBtn.addEventListener('click', () => {
-    wakeMobileDock();
-    selectTheme(spec.id, true);
   });
-  mobileSwatches.appendChild(mBtn);
-  mobileButtons.set(spec.id, mBtn);
+}
+
+function dismissOutsidePanel(event: Event): void {
+  for (const [trigger, panel] of panels) {
+    if (panel.hidden || panel.contains(event.target as Node) || trigger.contains(event.target as Node)) continue;
+    closePanels();
+  }
+}
+document.addEventListener('pointerdown', dismissOutsidePanel);
+document.addEventListener('focusin', dismissOutsidePanel);
+
+let noticeTimer: number | undefined;
+function showNotice(text: string): void {
+  notice.textContent = text;
+  notice.hidden = false;
+  window.clearTimeout(noticeTimer);
+  noticeTimer = window.setTimeout(() => { notice.hidden = true; }, 2000);
+}
+
+const themeButtons = new Map<ThemeId, HTMLButtonElement>();
+for (const spec of VISIBLE_THEME_LIST) {
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.dataset.theme = spec.id;
+  btn.innerHTML = `${getThemeIconSvg(spec.id)}<span>${spec.labelZh}</span>`;
+  btn.addEventListener('click', () => {
+    closePanels(true);
+    if (activeThemeId !== spec.id) selectTheme(spec.id, true);
+  });
+  themes.appendChild(btn);
+  themeButtons.set(spec.id, btn);
 }
 
 function stepTheme(delta: number): void {
@@ -141,18 +136,10 @@ function stepTheme(delta: number): void {
   selectTheme(VISIBLE_THEME_LIST[nextIdx].id, true);
 }
 
-mobilePrevBtn.addEventListener('click', () => {
-  wakeMobileDock();
-  stepTheme(-1);
-});
-mobileNextBtn.addEventListener('click', () => {
-  wakeMobileDock();
-  stepTheme(1);
-});
-desktopPrevBtn.addEventListener('click', () => stepTheme(-1));
-desktopNextBtn.addEventListener('click', () => stepTheme(1));
-
+document.getElementById('prevBtn')!.addEventListener('click', () => stepTheme(-1));
+document.getElementById('nextBtn')!.addEventListener('click', () => stepTheme(1));
 resetBtn.addEventListener('click', () => {
+  closePanels(true);
   selectTheme(activeThemeId, true);
 });
 
@@ -160,66 +147,47 @@ function selectTheme(id: ThemeId, fromGesture = false): void {
   activeThemeId = id;
   const spec = THEMES_BY_ID[id];
   const idx = VISIBLE_THEME_LIST.findIndex((t) => t.id === id);
+  toolbar.classList.toggle('light-scene', ['marbles', 'trio', 'porcelain', 'balloons'].includes(id));
   document.documentElement.style.setProperty('--theme-floor-bg', spec.floorBaseColor);
-  const themeColorMeta = document.querySelector('meta[name="theme-color"]');
-  if (themeColorMeta) themeColorMeta.setAttribute('content', spec.floorBaseColor);
-  const meta = physics.spawnForTheme(spec);
-  renderer.applyTheme(spec, meta);
+  document.querySelector('meta[name="theme-color"]')?.setAttribute('content', spec.floorBaseColor);
+  renderer.applyTheme(spec, physics.spawnForTheme(spec));
   sound.setTheme(id);
-  themeSubtitle.textContent = spec.labelEn;
-  themeCounter.textContent = `${Math.max(1, idx + 1)}/${VISIBLE_THEME_LIST.length}`;
+  sceneName.textContent = spec.labelZh;
+  sceneIcon.innerHTML = getThemeIconSvg(id);
+  sceneBtn.setAttribute('aria-label', `选择场景，当前为${spec.labelZh}`);
+  themeCounter.textContent = `${idx + 1} / ${VISIBLE_THEME_LIST.length}`;
+  for (const [key, btn] of themeButtons) {
+    btn.setAttribute('aria-pressed', String(key === id));
+  }
 
   if (fromGesture) {
     haptics.playThemeSwitch(id);
-    showSceneToast(id);
-  }
-
-  for (const [k, btn] of desktopButtons) {
-    const active = k === id;
-    btn.classList.toggle('is-active', active);
-    btn.setAttribute('aria-selected', String(active));
-  }
-  for (const [k, btn] of mobileButtons) {
-    const active = k === id;
-    btn.classList.toggle('is-active', active);
-    btn.setAttribute('aria-selected', String(active));
-  }
-
-  if (fromGesture) {
-    desktopButtons.get(id)?.scrollIntoView({ block: 'nearest' });
-    mobileButtons.get(id)?.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'center' });
+    if (toolbar.hidden) showNotice(spec.labelZh);
   }
 }
 
-function syncAudioUi(): void {
-  const on = sound.isEnabled();
-  audioBtn.setAttribute('aria-pressed', String(on));
-  audioBtn.textContent = on ? '音效已开' : '碰撞音效';
-  mobileAudioBtn.dataset.muted = String(!on);
+function updateTiltPad(snap: MotionSnapshot): void {
+  if (settingsPanel.hidden) return;
+  const padRadius = gyroPad.clientWidth * 0.5 - 12;
+  const px = snap.tilt.x * padRadius;
+  const py = -snap.tilt.y * padRadius;
+  gyroPuck.style.transform = `translate(${px.toFixed(1)}px, ${py.toFixed(1)}px)`;
 }
 
-function syncHapticsUi(): void {
-  const on = haptics.isEnabled();
-  hapticsBtn.setAttribute('aria-pressed', String(on));
-  hapticsBtn.textContent = on ? '震动已开' : '震动反馈';
-  mobileHapticsBtn.setAttribute('aria-pressed', String(on));
-}
-
+let lastMode: MotionSnapshot['mode'] | undefined;
 function updateUiFromMotion(snap: MotionSnapshot): void {
-  const modeLabel =
-    snap.mode === 'sensor' ? '传感器实时' : snap.mode === 'demo' ? '自动演示' : '倾角模拟';
-  modeBadge.dataset.mode = snap.mode;
-  modeBadge.textContent = modeLabel;
-  demoBtn.setAttribute('aria-pressed', String(snap.mode === 'demo'));
-
-  // Position 360° gyro puck inside circle (screen +Y is upward, CSS top is downward)
-  const padRadius = gyroPad.clientWidth * 0.5 - 16;
-  const px = snap.tilt.x * Math.max(20, padRadius);
-  const py = -snap.tilt.y * Math.max(20, padRadius);
-  gyroPuck.style.transform = `translate(calc(-50% + ${px.toFixed(1)}px), calc(-50% + ${py.toFixed(1)}px))`;
-
-  telemetryText.textContent = `${snap.gravitySI.x.toFixed(1)}, ${snap.gravitySI.y.toFixed(1)}, ${snap.gravitySI.z.toFixed(1)} m/s²`;
-  sensorCta.hidden = !(snap.needsPermission && !snap.sensorActive);
+  if (snap.mode !== lastMode) {
+    lastMode = snap.mode;
+    const demo = snap.mode === 'demo';
+    modeLabel.textContent = snap.mode === 'sensor' ? '重力感应' : demo ? '自动演示' : '重力方向';
+    demoBtn.setAttribute('aria-pressed', String(demo));
+    demoBtn.title = demo ? '停止演示' : '自动演示';
+    resetTiltBtn.hidden = snap.mode === 'sensor';
+    gyroPad.parentElement!.hidden = snap.mode === 'sensor';
+  }
+  const hidePermission = !snap.needsPermission || snap.sensorActive || snap.permissionDenied;
+  if (sensorCta.hidden !== hidePermission) sensorCta.hidden = hidePermission;
+  updateTiltPad(snap);
 }
 
 const motion = new MotionController({
@@ -234,9 +202,11 @@ sensorCta.addEventListener('click', async () => {
   haptics.playUiTap();
   const granted = await motion.requestPermission();
   if (granted) {
-    sensorCta.hidden = true;
+    if (motion.getSnapshot().mode === 'demo') motion.toggleDemo();
     physics.applyShakeImpulse(0.65);
     haptics.playShake(0.65, true);
+  } else {
+    showNotice('未开启重力感应，仍可拖动画面或播放演示');
   }
 });
 
@@ -246,7 +216,7 @@ function updatePadFromPointer(clientX: number, clientY: number): void {
   const rect = gyroPad.getBoundingClientRect();
   const cx = rect.left + rect.width * 0.5;
   const cy = rect.top + rect.height * 0.5;
-  const maxR = Math.max(10, rect.width * 0.5 - 14);
+  const maxR = Math.max(10, rect.width * 0.5 - 12);
   const tx = (clientX - cx) / maxR;
   const ty = -(clientY - cy) / maxR;
   motion.setSimulatedTilt(tx, ty);
@@ -275,6 +245,7 @@ resetTiltBtn.addEventListener('click', () => {
 });
 
 shakeBtn.addEventListener('click', () => {
+  closePanels(true);
   physics.applyShakeImpulse(1.15);
   haptics.playShake(1.15, true);
 });
@@ -284,39 +255,38 @@ demoBtn.addEventListener('click', () => {
   motion.toggleDemo();
 });
 
-const toggleAudio = async () => {
+function toggleAudio(): void {
   haptics.playUiTap();
-  await sound.toggle();
-  syncAudioUi();
-  wakeMobileDock();
-};
-audioBtn.addEventListener('click', () => void toggleAudio());
-mobileAudioBtn.addEventListener('click', () => void toggleAudio());
+  sound.setEnabled(!sound.isEnabled());
+  audioBtn.setAttribute('aria-pressed', String(sound.isEnabled()));
+  compactAudioBtn.setAttribute('aria-pressed', String(sound.isEnabled()));
+  audioBtn.title = sound.isEnabled() ? '关闭音效' : '开启音效';
+}
+audioBtn.addEventListener('click', toggleAudio);
+compactAudioBtn.addEventListener('click', toggleAudio);
 
-const toggleHaptics = () => {
-  haptics.toggle();
-  syncHapticsUi();
-  wakeMobileDock();
-};
-hapticsBtn.addEventListener('click', toggleHaptics);
-mobileHapticsBtn.addEventListener('click', toggleHaptics);
+hapticsBtn.addEventListener('click', () => {
+  hapticsBtn.setAttribute('aria-pressed', String(haptics.toggle()));
+});
 
 function getFullscreenElement(): Element | null {
   const doc = document as Document & { webkitFullscreenElement?: Element | null };
   return document.fullscreenElement ?? doc.webkitFullscreenElement ?? null;
 }
 
+let dimTimer: number | undefined;
+function revealExit(): void {
+  if (exitFullBleedBtn.hidden) return;
+  exitFullBleedBtn.classList.remove('is-dimmed');
+  window.clearTimeout(dimTimer);
+  dimTimer = window.setTimeout(() => exitFullBleedBtn.classList.add('is-dimmed'), 2600);
+}
+
 function applyFullBleedState(full: boolean): void {
-  appShell.classList.toggle('is-fullbleed', full);
-  fullBleedBtn.setAttribute('aria-pressed', String(full));
-  mobileFullscreenBtn.setAttribute('aria-pressed', String(full));
+  closePanels();
+  toolbar.hidden = full;
   exitFullBleedBtn.hidden = !full;
-  if (full) {
-    wakeMobileDock();
-  } else {
-    exitFullBleedBtn.classList.remove('is-dimmed');
-  }
-  requestAnimationFrame(() => syncResize());
+  if (full) revealExit();
 }
 
 async function enterFullscreen(): Promise<void> {
@@ -335,8 +305,6 @@ async function enterFullscreen(): Promise<void> {
   } catch {
     // Fallback smoothly to CSS immersive full-bleed mode (e.g. iOS Safari / automated preview)
   }
-
-  window.scrollTo(0, 1);
 }
 
 async function exitFullscreen(): Promise<void> {
@@ -359,21 +327,13 @@ async function exitFullscreen(): Promise<void> {
   }
 }
 
-const toggleFullscreen = () => {
-  if (appShell.classList.contains('is-fullbleed') || getFullscreenElement()) {
-    void exitFullscreen();
-  } else {
-    void enterFullscreen();
-  }
-};
-
-fullBleedBtn.addEventListener('click', toggleFullscreen);
-mobileFullscreenBtn.addEventListener('click', toggleFullscreen);
+fullBleedBtn.addEventListener('click', () => void enterFullscreen());
+document.getElementById('compactFullBtn')!.addEventListener('click', () => void enterFullscreen());
 exitFullBleedBtn.addEventListener('click', () => void exitFullscreen());
 
 const handleNativeFullscreenChange = () => {
   const nativeActive = Boolean(getFullscreenElement());
-  if (!nativeActive && appShell.classList.contains('is-fullbleed')) {
+  if (!nativeActive && toolbar.hidden) {
     // Keep CSS state synced when user exits native fullscreen via Esc or OS gesture
     applyFullBleedState(false);
   } else if (nativeActive) {
@@ -386,19 +346,19 @@ document.addEventListener('webkitfullscreenchange', handleNativeFullscreenChange
 // Touch/Pointer physics stirring + horizontal top-zone theme swipe + double-tap bounce
 let canvasDragging = false;
 let swipeStart: { x: number; y: number; inTopZone: boolean } | null = null;
-let lastTapMs = 0;
+let lastTapMs = -Infinity;
 
 canvas.addEventListener('pointerdown', (e) => {
-  wakeMobileDock();
+  revealExit();
   const rect = canvas.getBoundingClientRect();
   const relY = (e.clientY - rect.top) / Math.max(1, rect.height);
-  swipeStart = { x: e.clientX, y: e.clientY, inTopZone: relY < 0.42 };
+  swipeStart = { x: e.clientX, y: e.clientY, inTopZone: e.pointerType === 'touch' && relY < 0.42 };
   const wPos = renderer.screenToWorldZ0(e.clientX, e.clientY, rect);
 
   const now = performance.now();
   const isDoubleTap = now - lastTapMs < 280;
   if (isDoubleTap) {
-    lastTapMs = 0;
+    lastTapMs = -Infinity;
   } else {
     lastTapMs = now;
   }
@@ -429,9 +389,7 @@ canvas.addEventListener('pointerup', (e) => {
     const dx = e.clientX - swipeStart.x;
     const dy = Math.abs(e.clientY - swipeStart.y);
     if (Math.abs(dx) > 56 && dy < 48) {
-      const idx = VISIBLE_THEME_LIST.findIndex((t) => t.id === activeThemeId);
-      const nextIdx = (idx + (dx < 0 ? 1 : -1) + VISIBLE_THEME_LIST.length) % VISIBLE_THEME_LIST.length;
-      selectTheme(VISIBLE_THEME_LIST[nextIdx].id, true);
+      stepTheme(dx < 0 ? 1 : -1);
     }
   }
   swipeStart = null;
@@ -450,13 +408,11 @@ function syncResize(): void {
   const rect = screenStage.getBoundingClientRect();
   if (rect.width < 10 || rect.height < 10) return;
   const { bounds, needsRespawn } = renderer.resize(rect.width, rect.height);
+  physics.resizeBounds(bounds);
   if (needsRespawn) {
-    physics.resizeBounds(bounds);
     const spec = THEMES_BY_ID[activeThemeId];
     const meta = physics.spawnForTheme(spec);
     renderer.applyTheme(spec, meta);
-  } else {
-    physics.resizeBounds(bounds);
   }
 }
 
@@ -466,36 +422,25 @@ window.visualViewport?.addEventListener('resize', () => syncResize());
 window.addEventListener('orientationchange', () => window.setTimeout(syncResize, 120));
 
 window.addEventListener('keydown', (e) => {
-  const tag = (e.target as HTMLElement | null)?.tagName;
-  if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+  if (e.altKey || e.ctrlKey || e.metaKey || e.repeat) return;
+  if (e.key === 'Escape') {
+    if (toolbar.hidden) void exitFullscreen();
+    else closePanels(true);
+    return;
+  }
   const digit = Number(e.key);
   if (digit >= 1 && digit <= Math.min(9, VISIBLE_THEME_LIST.length)) {
     selectTheme(VISIBLE_THEME_LIST[digit - 1].id, true);
-    wakeMobileDock();
-    return;
-  }
-  if (e.key === '[' || e.key === 'ArrowLeft') {
-    const idx = VISIBLE_THEME_LIST.findIndex((t) => t.id === activeThemeId);
-    const prevIdx = (idx - 1 + VISIBLE_THEME_LIST.length) % VISIBLE_THEME_LIST.length;
-    selectTheme(VISIBLE_THEME_LIST[prevIdx].id, true);
-    wakeMobileDock();
-  } else if (e.key === ']' || e.key === 'ArrowRight') {
-    const idx = VISIBLE_THEME_LIST.findIndex((t) => t.id === activeThemeId);
-    const nextIdx = (idx + 1) % VISIBLE_THEME_LIST.length;
-    selectTheme(VISIBLE_THEME_LIST[nextIdx].id, true);
-    wakeMobileDock();
-  } else if (e.key === 'r' || e.key === 'R') {
+  } else if (e.key === '[' || e.key === ']') {
+    stepTheme(e.key === '[' ? -1 : 1);
+  } else if (e.key.toLowerCase() === 'r') {
     selectTheme(activeThemeId, true);
-    wakeMobileDock();
   }
 });
 
-// Initialize default theme & UI
 syncResize();
-selectTheme(activeThemeId, false);
-syncAudioUi();
-syncHapticsUi();
-wakeMobileDock();
+selectTheme(activeThemeId);
+updateUiFromMotion(motion.getSnapshot());
 
 // Expose clean diagnostic handle for verification
 (window as unknown as Record<string, unknown>).__GRAVITY_WATCH__ = {
@@ -539,8 +484,6 @@ function animate(nowMs: number): void {
   lastFrameMs = nowMs;
 
   const snap = motion.step(dt);
-  screenStage.style.setProperty('--tilt-x', snap.tilt.x.toFixed(3));
-  screenStage.style.setProperty('--tilt-y', snap.tilt.y.toFixed(3));
   physics.setGravity(snap.gravity.x, snap.gravity.y, snap.gravity.z);
   physics.step(dt);
   haptics.updateRolling(physics.getMotionMetrics(), activeThemeId, nowMs);

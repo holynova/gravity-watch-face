@@ -174,7 +174,7 @@ export class SoundEngine {
   private activeVoices = 0;
   private poolCursor = 0;
   private playedCount = 0;
-  private theme: ThemeId = 'diamonds';
+  private theme: ThemeId = 'tennis';
 
   private readonly pendingLoads = new Map<string, Promise<AudioBuffer | null>>();
   private readonly buffers = new Map<string, AudioBuffer>();

@@ -237,7 +237,8 @@ export class SceneRenderer {
     this.width = Math.max(120, Math.round(width));
     this.height = Math.max(120, Math.round(height));
 
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    // Full-window MSAA and bloom need a bounded render target on high-DPI desktops.
+    const dpr = Math.min(window.devicePixelRatio || 1, 2, Math.sqrt(2_500_000 / (this.width * this.height)));
     this.camera.aspect = this.width / this.height;
     this.camera.updateProjectionMatrix();
     this.renderer.setPixelRatio(dpr);
