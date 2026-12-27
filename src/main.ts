@@ -1,4 +1,5 @@
 import './styles/main.css';
+import { android, connectDevice } from './sensors/AndroidDevice';
 import { HapticsEngine } from './audio/HapticsEngine';
 import { SoundEngine } from './audio/SoundEngine';
 import { PhysicsWorld } from './engine/PhysicsWorld';
@@ -150,7 +151,7 @@ function selectTheme(id: ThemeId, fromGesture = false): void {
   toolbar.classList.toggle('light-scene', ['marbles', 'trio', 'porcelain', 'balloons'].includes(id));
   document.documentElement.style.setProperty('--theme-floor-bg', spec.floorBaseColor);
   document.querySelector('meta[name="theme-color"]')?.setAttribute('content', spec.floorBaseColor);
-  renderer.applyTheme(spec, physics.spawnForTheme(spec));
+  renderer.applyTheme(spec, physics);
   sound.setTheme(id);
   sceneName.textContent = spec.labelZh;
   sceneIcon.innerHTML = getThemeIconSvg(id);
@@ -197,6 +198,8 @@ const motion = new MotionController({
   },
   onUpdate: (snap) => updateUiFromMotion(snap),
 });
+
+const sampleDevice = connectDevice(motion);
 
 sensorCta.addEventListener('click', async () => {
   haptics.playUiTap();
@@ -292,6 +295,7 @@ function applyFullBleedState(full: boolean): void {
 async function enterFullscreen(): Promise<void> {
   haptics.playUiTap();
   applyFullBleedState(true);
+  if (android) return android.fullscreen(true);
 
   const root = document.documentElement as HTMLElement & {
     webkitRequestFullscreen?: () => Promise<void> | void;
@@ -310,6 +314,7 @@ async function enterFullscreen(): Promise<void> {
 async function exitFullscreen(): Promise<void> {
   haptics.playUiTap();
   applyFullBleedState(false);
+  if (android) return android.fullscreen(false);
 
   const doc = document as Document & {
     webkitExitFullscreen?: () => Promise<void> | void;
@@ -408,12 +413,8 @@ function syncResize(): void {
   const rect = screenStage.getBoundingClientRect();
   if (rect.width < 10 || rect.height < 10) return;
   const { bounds, needsRespawn } = renderer.resize(rect.width, rect.height);
-  physics.resizeBounds(bounds);
-  if (needsRespawn) {
-    const spec = THEMES_BY_ID[activeThemeId];
-    const meta = physics.spawnForTheme(spec);
-    renderer.applyTheme(spec, meta);
-  }
+  if (needsRespawn) renderer.applyTheme(THEMES_BY_ID[activeThemeId], physics);
+  else physics.resizeBounds(bounds);
 }
 
 const resizeObserver = new ResizeObserver(() => syncResize());
@@ -471,23 +472,34 @@ updateUiFromMotion(motion.getSnapshot());
         : 0,
     bounds: renderer.getBounds(),
     keyLightDir: renderer.getKeyLightDirection(),
+    viewLight,
     motion: motion.getSnapshot(),
     audio: sound.getStats(),
     haptics: haptics.getStats(),
   }),
 };
 
-// Main 60Hz loop
+if (android) {
+  window.gravityBack = () => {
+    if (toolbar.hidden) void exitFullscreen();
+    else if (!scenePanel.hidden || !settingsPanel.hidden) closePanels(true);
+    else return false;
+    return true;
+  };
+}
+
+let viewLight: ReturnType<NonNullable<typeof sampleDevice>> | undefined;
 let lastFrameMs = performance.now();
 function animate(nowMs: number): void {
-  const dt = Math.min(0.05, Math.max(0.001, (nowMs - lastFrameMs) / 1000));
+  const dt = Math.min(0.125, Math.max(0.001, (nowMs - lastFrameMs) / 1000));
   lastFrameMs = nowMs;
 
+  viewLight = sampleDevice?.(dt);
   const snap = motion.step(dt);
-  physics.setGravity(snap.gravity.x, snap.gravity.y, snap.gravity.z);
+  physics.setGravitySI(snap.gravitySI.x, snap.gravitySI.y, snap.gravitySI.z);
   physics.step(dt);
   haptics.updateRolling(physics.getMotionMetrics(), activeThemeId, nowMs);
-  renderer.render(physics, snap.gravityUnit, dt, nowMs / 1000, haptics.getRecoilOffset(dt));
+  renderer.render(physics, snap.gravityUnit, dt, nowMs / 1000, haptics.getRecoilOffset(dt), viewLight);
 
   const lightDir = renderer.getKeyLightDirection();
   screenStage.style.setProperty('--light-x', lightDir.x.toFixed(3));

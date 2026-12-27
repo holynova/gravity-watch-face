@@ -79,26 +79,10 @@ function hash2D(x: number, y: number): number {
 // ---------- Floors ----------
 
 function createTennisCourtTexture(aspect: number): THREE.CanvasTexture {
-  const { W, H } = getFloorCanvasDims(aspect);
+  const dims = getFloorCanvasDims(aspect);
+  const W = Math.round(dims.W * 1.375);
+  const H = Math.round(dims.H * 1.375);
   const [canvas, ctx] = makeCanvas(W, H);
-
-  // Outer green apron (deep Roland Garros emerald)
-  ctx.fillStyle = '#143723';
-  ctx.fillRect(0, 0, W, H);
-
-  // Subtle green apron grain
-  const img = ctx.getImageData(0, 0, W, H);
-  const data = img.data;
-  for (let i = 0; i < data.length; i += 4) {
-    const px = (i / 4) % W;
-    const py = Math.floor(i / 4 / W);
-    const n = (hash2D(px * 0.6, py * 0.6) - 0.5) * 14;
-    data[i] = Math.max(0, Math.min(255, data[i] + n));
-    data[i + 1] = Math.max(0, Math.min(255, data[i + 1] + n));
-    data[i + 2] = Math.max(0, Math.min(255, data[i + 2] + n));
-  }
-  ctx.putImageData(img, 0, 0);
-
   const isLandscape = W > H;
   const shortSide = Math.min(W, H);
   const longSide = Math.max(W, H);
@@ -112,35 +96,32 @@ function createTennisCourtTexture(aspect: number): THREE.CanvasTexture {
   const cx0 = -Math.round(cw * 0.5);
   const cy0 = -Math.round(ch * 0.5);
 
-  ctx.save();
-  ctx.translate(W * 0.5, H * 0.5);
-  if (isLandscape) ctx.rotate(-Math.PI / 2);
-
-  // Inner moist terracotta clay rectangle
-  ctx.fillStyle = '#a53f28';
-  ctx.fillRect(cx0, cy0, cw, ch);
-
-  // Clay mineral grain using offscreen patch so rotated coordinate stays crisp
-  ctx.save();
-  ctx.beginPath();
-  ctx.rect(cx0, cy0, cw, ch);
-  ctx.clip();
-  for (let i = 0; i < 4200; i++) {
-    const gx = cx0 + hash2D(i * 1.1, 2.3) * cw;
-    const gy = cy0 + hash2D(3.7, i * 1.3) * ch;
-    const light = hash2D(i, i * 0.7) > 0.5;
-    ctx.fillStyle = light ? 'rgba(235, 130, 95, 0.14)' : 'rgba(90, 28, 16, 0.16)';
-    ctx.fillRect(gx, gy, 3, 3);
+  // Seeded fine mineral grain under the painted lines. Generate both
+  // surfaces together, without a canvas readback or a repeating tile.
+  const img = ctx.createImageData(W, H);
+  const data = img.data;
+  let seed = 1977;
+  for (let y = 0; y < H; y++) {
+    let streak = 0;
+    for (let x = 0; x < W; x++) {
+      const idx = (y * W + x) * 4;
+      const u = isLandscape ? H / 2 - y : x - W / 2;
+      const v = isLandscape ? x - W / 2 : y - H / 2;
+      const clay = Math.abs(u) <= cw / 2 && Math.abs(v) <= ch / 2;
+      seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+      const grain = seed / 4294967296 - .5;
+      streak += (grain - streak) * .035;
+      const n = clay ? grain * 32 + streak * 30 : grain * 13;
+      data[idx] = (clay ? 176 : 20) + n;
+      data[idx + 1] = (clay ? 72 : 55) + n * .85;
+      data[idx + 2] = (clay ? 43 : 35) + n * .72;
+      data[idx + 3] = 255;
+    }
   }
-  ctx.restore();
-
-  // Subtle net shadow across center
-  const netGrad = ctx.createLinearGradient(0, -ch * 0.025, 0, ch * 0.025);
-  netGrad.addColorStop(0, 'rgba(0,0,0,0)');
-  netGrad.addColorStop(0.5, 'rgba(0,0,0,0.34)');
-  netGrad.addColorStop(1, 'rgba(0,0,0,0)');
-  ctx.fillStyle = netGrad;
-  ctx.fillRect(cx0 - 24, -ch * 0.025, cw + 48, ch * 0.05);
+  ctx.putImageData(img, 0, 0);
+  ctx.save();
+  ctx.translate(W / 2, H / 2);
+  if (isLandscape) ctx.rotate(-Math.PI / 2);
 
   // Crisp regulation white court markings
   ctx.strokeStyle = 'rgba(246, 245, 240, 0.94)';
@@ -173,13 +154,38 @@ function createTennisCourtTexture(aspect: number): THREE.CanvasTexture {
   ctx.lineTo(0, cy0 + ch - 22);
   ctx.stroke();
 
-  // Subtle net cord line
-  ctx.strokeStyle = 'rgba(235, 238, 235, 0.42)';
-  ctx.lineWidth = 4;
+  // A woven shadow, thin tape and two metal posts for the net.
+  const post = cw / 2 + pxPerM * .68;
+  const drop = pxPerM * .32;
+  const shadow = ctx.createLinearGradient(0, -3, 0, drop * 1.5);
+  shadow.addColorStop(0, 'rgba(43,20,10,.34)');
+  shadow.addColorStop(1, 'rgba(43,20,10,0)');
+  ctx.fillStyle = shadow;
+  ctx.fillRect(-post, -3, post * 2, drop * 1.5 + 3);
+  ctx.lineWidth = 1.5;
+  ctx.strokeStyle = 'rgba(36,23,14,.32)';
   ctx.beginPath();
-  ctx.moveTo(cx0 - 24, 0);
-  ctx.lineTo(cx0 + cw + 24, 0);
+  for (let x = -post; x < post; x += 6) {
+    ctx.moveTo(x, 0);
+    ctx.lineTo(x + 3, drop);
+  }
+  for (let y = 5; y <= drop; y += 5) {
+    ctx.moveTo(-post, y);
+    ctx.lineTo(post, y);
+  }
   ctx.stroke();
+  ctx.fillStyle = '#ede9da';
+  ctx.fillRect(-post, -2, post * 2, 5);
+  for (const x of [-post, post]) {
+    ctx.fillStyle = '#10241b';
+    ctx.beginPath();
+    ctx.arc(x, 1, 10, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#94a194';
+    ctx.beginPath();
+    ctx.arc(x, -1, 6, 0, Math.PI * 2);
+    ctx.fill();
+  }
 
   ctx.restore();
 
@@ -533,8 +539,8 @@ function createTennisBallTextures(): {
   map: THREE.CanvasTexture;
   bumpMap: THREE.CanvasTexture;
 } {
-  const W = 512;
-  const H = 256;
+  const W = 1024;
+  const H = 512;
   const [canvas, ctx] = makeCanvas(W, H);
   const [bCanvas, bCtx] = makeCanvas(W, H);
 
@@ -543,48 +549,48 @@ function createTennisBallTextures(): {
   const cd = cImg.data;
   const bd = bImg.data;
 
-  // Parametric 3D tennis ball seam curve on unit sphere
-  const samples = 220;
-  const curve = new Float32Array(samples * 3);
-  const a = 0.65;
-  const b = 0.35;
-  const k = 2 * Math.sqrt(a * b);
-  for (let i = 0; i < samples; i++) {
-    const t = (i / samples) * Math.PI * 2;
-    curve[i * 3] = a * Math.cos(t) + b * Math.cos(3 * t);
-    curve[i * 3 + 1] = a * Math.sin(t) - b * Math.sin(3 * t);
-    curve[i * 3 + 2] = k * Math.sin(2 * t);
-  }
-
-  const cosSeamOuter = Math.cos(0.085);
-  const cosSeamInner = Math.cos(0.056);
-
-  for (let py = 0; py < H; py++) {
-    const v = (py + 0.5) / H;
-    const phi = v * Math.PI;
-    const sinPhi = Math.sin(phi);
-    const ny = Math.cos(phi);
-
-    for (let px = 0; px < W; px++) {
-      const u = (px + 0.5) / W;
-      const theta = u * Math.PI * 2;
-      const nx = -sinPhi * Math.cos(theta);
-      const nz = sinPhi * Math.sin(theta);
-
-      let maxDot = -1;
-      for (let s = 0; s < samples; s++) {
-        const d = nx * curve[s * 3] + ny * curve[s * 3 + 1] + nz * curve[s * 3 + 2];
-        if (d > maxDot) maxDot = d;
+  // Rasterise the seam in a narrow band using spherical distances.
+  // Put the poles away from the seam so the UV wrap stays continuous.
+  const seam = new Float32Array(W * H);
+  const cosSeamOuter = Math.cos(.084);
+  const cosSeamInner = Math.cos(.057);
+  const a = .65, b = 1 - a;
+  const samples = 1280;
+  for (let s = 0; s < samples; s++) {
+    const t = s * Math.PI * 2 / samples;
+    const x = a * Math.cos(t) + b * Math.cos(3 * t);
+    const z = a * Math.sin(t) - b * Math.sin(3 * t);
+    const y = 2 * Math.sqrt(a * b) * Math.sin(2 * t);
+    const phi = Math.acos(y);
+    const theta = Math.atan2(z, -x);
+    const cx = Math.floor(theta * H / Math.PI);
+    const cy = Math.floor(phi * H / Math.PI);
+    const radius = Math.ceil(.085 * H / Math.PI);
+    const span = Math.ceil((radius + 1) / Math.sin(phi - Math.sign(y) * .085));
+    for (let col = cx - span; col <= cx + span; col++) {
+      const angle = (col + .5) * Math.PI / H;
+      const horizontal = z * Math.sin(angle) - x * Math.cos(angle);
+      const u = (col + W) % W;
+      for (let row = cy - radius; row <= cy + radius; row++) {
+        const lat = (row + .5) * Math.PI / H;
+        const dot = Math.sin(lat) * horizontal + Math.cos(lat) * y;
+        const i = row * W + u;
+        if (dot > seam[i]) seam[i] = dot;
       }
-
+    }
+  }
+  for (let py = 0; py < H; py++) {
+    for (let px = 0; px < W; px++) {
+      const maxDot = seam[py * W + px];
       const idx = (py * W + px) * 4;
-      const feltNoise = (hash2D(px * 1.37, py * 1.37) - 0.5) * 26;
+      const fiber = hash2D(Math.floor((px + py * .45) / 4), py) - .5;
+      const feltNoise = (hash2D(px, py) - .5) * 42 + fiber * 36;
 
       if (maxDot >= cosSeamInner) {
         // White rubber seam
-        cd[idx] = 240;
-        cd[idx + 1] = 242;
-        cd[idx + 2] = 232;
+        cd[idx] = 231 + feltNoise * .18;
+        cd[idx + 1] = 234 + feltNoise * .18;
+        cd[idx + 2] = 224 + feltNoise * .18;
         cd[idx + 3] = 255;
         bd[idx] = bd[idx + 1] = bd[idx + 2] = 70;
         bd[idx + 3] = 255;
@@ -600,8 +606,8 @@ function createTennisBallTextures(): {
         bd[idx + 3] = 255;
       } else {
         // Optic chartreuse-yellow fuzzy felt matching rich lit-to-core contrast
-        cd[idx] = Math.max(0, Math.min(255, Math.round(180 + feltNoise)));
-        cd[idx + 1] = Math.max(0, Math.min(255, Math.round(212 + feltNoise * 0.85)));
+        cd[idx] = Math.max(0, Math.min(255, Math.round(174 + feltNoise)));
+        cd[idx + 1] = Math.max(0, Math.min(255, Math.round(211 + feltNoise * 0.85)));
         cd[idx + 2] = Math.max(0, Math.min(255, Math.round(22 + feltNoise * 0.55)));
         cd[idx + 3] = 255;
         const bVal = Math.max(0, Math.min(255, Math.round(170 + feltNoise * 2.2)));
@@ -2917,6 +2923,13 @@ export class TextureBank {
         break;
       }
     }
+    if (window.GravityDevice && this.itemCache.size >= 5) {
+      const oldest = this.itemCache.keys().next().value;
+      if (oldest) {
+        this.disposeItems(this.itemCache.get(oldest)!);
+        this.itemCache.delete(oldest);
+      }
+    }
     this.itemCache.set(id, items);
     return items;
   }
@@ -2995,7 +3008,7 @@ export class TextureBank {
         break;
     }
 
-    if (this.floorCache.size >= 18) {
+    if (this.floorCache.size >= (window.GravityDevice ? 4 : 18)) {
       const oldestKey = this.floorCache.keys().next().value;
       if (oldestKey) {
         const old = this.floorCache.get(oldestKey);
@@ -3023,17 +3036,19 @@ export class TextureBank {
       f.floorBumpMap?.dispose();
     }
     this.floorCache.clear();
-    for (const it of this.itemCache.values()) {
-      it.itemMap?.dispose();
-      it.itemBumpMap?.dispose();
-      it.itemRoughnessMap?.dispose();
-      it.sparkleMap?.dispose();
-      it.crackedBumpMap?.dispose();
-      it.itemMaps?.forEach((t) => t.dispose());
-      it.itemBumpMaps?.forEach((t) => t.dispose());
-      it.itemRoughnessMaps?.forEach((t) => t.dispose());
-      it.crackedMaps?.forEach((t) => t.dispose());
-    }
+    this.itemCache.forEach(it => this.disposeItems(it));
     this.itemCache.clear();
+  }
+
+  private disposeItems(it: ItemTextureSet): void {
+    it.itemMap?.dispose();
+    it.itemBumpMap?.dispose();
+    it.itemRoughnessMap?.dispose();
+    it.sparkleMap?.dispose();
+    it.crackedBumpMap?.dispose();
+    it.itemMaps?.forEach((t) => t.dispose());
+    it.itemBumpMaps?.forEach((t) => t.dispose());
+    it.itemRoughnessMaps?.forEach((t) => t.dispose());
+    it.crackedMaps?.forEach((t) => t.dispose());
   }
 }

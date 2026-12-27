@@ -598,9 +598,8 @@ export function createCrumpledPaperGeometry(radius: number, variant = 0): THREE.
   }
 
   pos.needsUpdate = true;
-  const faceted = base.toNonIndexed();
-  base.dispose();
-  faceted.computeVertexNormals();
-  faceted.computeBoundingSphere();
-  return faceted;
+  // IcosahedronGeometry already stores independent triangle vertices.
+  base.computeVertexNormals();
+  base.computeBoundingSphere();
+  return base;
 }

@@ -248,6 +248,19 @@ h2 { font-size: 15px; font-weight: 600; }
 .scene-actions svg, .option svg { width: 19px; height: 19px; }
 .option { width: 100%; height: 48px; padding: 0 6px; }
 .option:active { transform: none; }
+#viewpointInfo { margin: -2px 6px 8px; text-wrap: pretty; }
+#settingsBtn { position: relative; }
+.camera-on::after {
+  content: "";
+  position: absolute;
+  right: 4px;
+  top: 5px;
+  width: 7px;
+  height: 7px;
+  background: var(--accent);
+  border-radius: 50%;
+  box-shadow: 0 0 0 2px #16201b;
+}
 .switch { width: 36px; border-radius: 18px; padding: 3px; background: #606861; }
 .switch::before {
   content: "";

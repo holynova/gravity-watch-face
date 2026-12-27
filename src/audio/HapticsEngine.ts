@@ -378,6 +378,10 @@ export class HapticsEngine {
 
   private vibrate(pattern: number | number[], allowIosTaptic = false): void {
     if (!this.enabled) return;
+    if (window.GravityDevice) {
+      window.GravityDevice.pulse(typeof pattern === 'number' ? pattern : pattern[0]);
+      return;
+    }
     if (this.hasVibrate) {
       const ua = (navigator as Navigator & { userActivation?: { hasBeenActive: boolean } }).userActivation;
       if (ua && !ua.hasBeenActive) return;
@@ -397,7 +401,8 @@ export class HapticsEngine {
 
   setEnabled(next: boolean): void {
     this.enabled = next;
-    if (!next && this.hasVibrate) {
+    if (!next && window.GravityDevice) window.GravityDevice.pulse(0);
+    else if (!next && this.hasVibrate) {
       try {
         navigator.vibrate(0);
       } catch {

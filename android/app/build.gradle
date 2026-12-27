@@ -1,0 +1,42 @@
+plugins {
+    id 'com.android.application' version '8.7.2'
+}
+
+def appVersion = providers.gradleProperty('gravityVersion').get()
+def webRoot = rootProject.projectDir.parentFile
+def webAssets = layout.buildDirectory.dir('generated/gravity/assets')
+def bundleScene = tasks.register('bundleScene', Exec) {
+    workingDir webRoot
+    inputs.files(fileTree(webRoot) {
+        include 'index.html', 'vite.config.ts', 'src/**', 'public/**', 'package.json', 'tsconfig.json'
+    })
+    environment 'GRAVITY_ANDROID_VERSION', appVersion
+    inputs.property 'appVersion', appVersion
+    outputs.dir webAssets
+    commandLine 'pnpm', 'exec', 'vite', 'build', '--mode', 'android', '--outDir', webAssets.get().asFile
+}
+
+android {
+    namespace 'cc.xiaosang.gravitywatch'
+    compileSdk 36
+    defaultConfig {
+        applicationId 'cc.xiaosang.gravitywatch'
+        minSdk 26
+        targetSdk 36
+        versionCode 1
+        versionName appVersion
+    }
+    buildTypes {
+        debug { applicationIdSuffix '.debug' }
+    }
+    sourceSets.main.assets.srcDir(webAssets)
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}
+tasks.named('preBuild') { dependsOn bundleScene }
+
+dependencies {
+    testImplementation 'junit:junit:4.13.2'
+}

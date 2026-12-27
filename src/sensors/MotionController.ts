@@ -29,12 +29,7 @@ export interface MotionCallbacks {
 
 /** Standard Earth gravitational acceleration (m/s²) */
 const EARTH_G_SI = 9.80665;
-/**
- * World-space gravity scale (world-units / s² for 1g).
- * Calibrated to our ~8.6-unit vertical viewport (~24 cm tabletop box scale):
- * 1 world unit ≈ 2.8 cm -> realistic 0.65s full-screen drop, exact tan(θ) = μ
- * static/sliding friction thresholds, and crisp solid collisions without tunneling.
- */
+// Legacy display scale for telemetry. PhysicsWorld converts SI using the active scene.
 const WORLD_GRAVITY_SCALE = 36.0;
 const SI_TO_WORLD = WORLD_GRAVITY_SCALE / EARTH_G_SI;
 
@@ -90,13 +85,13 @@ export class MotionController {
     };
     const isTouchCapable =
       'ontouchstart' in window || navigator.maxTouchPoints > 0 || window.matchMedia('(pointer: coarse)').matches;
-    this.needsPermission = isTouchCapable && typeof dm?.requestPermission === 'function';
+    this.needsPermission = !window.GravityDevice && isTouchCapable && typeof dm?.requestPermission === 'function';
 
     const ua = navigator.userAgent || '';
     const isAppleMobile = /iPhone|iPad|iPod/i.test(ua);
     this.accelSign = isAppleMobile ? 1 : -1;
 
-    if (!this.needsPermission && 'DeviceMotionEvent' in window) {
+    if (!window.GravityDevice && !this.needsPermission && 'DeviceMotionEvent' in window) {
       this.bindSensorListeners();
     }
 
@@ -316,6 +311,20 @@ export class MotionController {
     }
   };
 
+  // Android has already rotated the samples and separated steady gravity from wrist acceleration.
+  setDeviceAcceleration([gx, gy, gz, ax, ay, az]: number[], dt: number): void {
+    const magnitude = Math.hypot(gx, gy, gz);
+    if (magnitude < 1 || this.mode === 'demo') return;
+    this.sensorActive = true;
+    this.mode = 'sensor';
+    this.targetGUnit = { x: gx / magnitude, y: gy / magnitude, z: gz / magnitude };
+    this.rawTilt = { x: this.targetGUnit.x, y: this.targetGUnit.y };
+    const a = Math.hypot(ax, ay, az);
+    const gain = a > .12 ? Math.min(28, a - .12) / a : 0;
+    this.inertialSI = { x: ax * gain, y: ay * gain, z: az * gain };
+    this.kineticLevel = Math.max(this.kineticLevel * Math.exp(-dt * 6), Math.min(1, a / 12));
+  }
+
   setSimulatedTilt(tx: number, ty: number): void {
     const len = Math.hypot(tx, ty);
     const maxR = 0.985;
@@ -349,7 +358,7 @@ export class MotionController {
   }
 
   step(dt: number): MotionSnapshot {
-    const safeDt = Math.min(0.05, Math.max(0.001, dt));
+    const safeDt = Math.min(0.125, Math.max(0.001, dt));
 
     // Smooth keyboard directional tilt steering
     let kx = 0;

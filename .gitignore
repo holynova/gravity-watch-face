@@ -6,3 +6,11 @@ dist/
 .env.*
 .dev.vars
 .dev.vars.*
+.audit/
+android/.gradle/
+android/**/build/
+android/local.properties
+android/releases/
+*.keystore
+*.jks
+*.p12

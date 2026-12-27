@@ -3,6 +3,7 @@ import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
+import type { ViewLight } from '../sensors/AndroidDevice';
 import { Vec3Like } from '../sensors/MotionController';
 import { EnvironmentBank } from '../themes/environments';
 import {
@@ -58,8 +59,8 @@ const ROOM_RIM_DIR = new THREE.Vector3(0.45, 0.68, 0.58).normalize();
 
 export class SceneRenderer {
   private readonly renderer: THREE.WebGLRenderer;
-  private readonly composer: EffectComposer;
-  private readonly bloomPass: UnrealBloomPass;
+  private readonly composer?: EffectComposer;
+  private readonly bloomPass?: UnrealBloomPass;
   private readonly scene: THREE.Scene;
   private readonly camera: THREE.PerspectiveCamera;
   private readonly envBank: EnvironmentBank;
@@ -128,23 +129,27 @@ export class SceneRenderer {
     this.camera = new THREE.PerspectiveCamera(34, 390 / 844, 0.5, 45);
     this.camera.position.set(0, 0, this.cameraBaseZ);
 
-    const msaaTarget = new THREE.WebGLRenderTarget(
-      Math.round(this.width * dpr),
-      Math.round(this.height * dpr),
-      { type: THREE.HalfFloatType, samples: 4 },
-    );
-    this.composer = new EffectComposer(this.renderer, msaaTarget);
-    this.composer.setPixelRatio(dpr);
-    this.composer.setSize(this.width, this.height);
-    this.composer.addPass(new RenderPass(this.scene, this.camera));
-    this.bloomPass = new UnrealBloomPass(
-      new THREE.Vector2(this.width, this.height),
-      initialTheme.bloomStrength,
-      initialTheme.bloomRadius,
-      initialTheme.bloomThreshold,
-    );
-    this.composer.addPass(this.bloomPass);
-    this.composer.addPass(new OutputPass());
+    // Mobile renders directly to the antialiased display buffer. Avoid two
+    // full-size MSAA half-float targets and the bloom pyramid on tiled GPUs.
+    if (!window.GravityDevice) {
+      const msaaTarget = new THREE.WebGLRenderTarget(
+        Math.round(this.width * dpr),
+        Math.round(this.height * dpr),
+        { type: THREE.HalfFloatType, samples: 4 },
+      );
+      this.composer = new EffectComposer(this.renderer, msaaTarget);
+      this.composer?.setPixelRatio(dpr);
+      this.composer?.setSize(this.width, this.height);
+      this.composer.addPass(new RenderPass(this.scene, this.camera));
+      this.bloomPass = new UnrealBloomPass(
+        new THREE.Vector2(this.width, this.height),
+        initialTheme.bloomStrength,
+        initialTheme.bloomRadius,
+        initialTheme.bloomThreshold,
+      );
+      this.composer.addPass(this.bloomPass);
+      this.composer.addPass(new OutputPass());
+    }
 
     this.envBank = new EnvironmentBank(this.renderer);
     this.texBank = new TextureBank();
@@ -210,7 +215,8 @@ export class SceneRenderer {
     const refSpan = Math.min(estW, estH);
     const depth = Math.max(1.25, Math.min(2.6, refSpan * this.currentTheme.boxDepthFactor));
 
-    const playDist = this.cameraBaseZ + depth * 0.22;
+    // Keep the near row of balls inside the glass even when held upright.
+    const playDist = this.cameraBaseZ + depth * (this.currentTheme.id === 'tennis' ? -0.24 : 0.22);
     const playH = 2 * halfFovTan * playDist;
     const playW = playH * aspect;
 
@@ -238,13 +244,14 @@ export class SceneRenderer {
     this.height = Math.max(120, Math.round(height));
 
     // Full-window MSAA and bloom need a bounded render target on high-DPI desktops.
-    const dpr = Math.min(window.devicePixelRatio || 1, 2, Math.sqrt(2_500_000 / (this.width * this.height)));
+    const maxPixels = window.GravityDevice ? 3_800_000 : 2_500_000;
+    const dpr = Math.min(window.devicePixelRatio || 1, window.GravityDevice ? 3.5 : 2, Math.sqrt(maxPixels / (this.width * this.height)));
     this.camera.aspect = this.width / this.height;
     this.camera.updateProjectionMatrix();
     this.renderer.setPixelRatio(dpr);
     this.renderer.setSize(this.width, this.height, false);
-    this.composer.setPixelRatio(dpr);
-    this.composer.setSize(this.width, this.height);
+    this.composer?.setPixelRatio(dpr);
+    this.composer?.setSize(this.width, this.height);
 
     this.recomputeBounds();
     this.rebuildBox();
@@ -396,17 +403,17 @@ export class SceneRenderer {
     this.activeShadowCaster = Boolean(theme.useHybridShadowMap || theme.shapeKind === 'balloon');
 
     if (theme.shapeKind === 'sphere' || theme.shapeKind === 'porcelain') {
-      this.activeGeos.main = this.track(new THREE.SphereGeometry(baseSize, 36, 28));
+      this.activeGeos.main = this.track(new THREE.SphereGeometry(baseSize, 56, 40));
 
       if (theme.id === 'tennis') {
         const mat = this.track(
           new THREE.MeshPhysicalMaterial({
             map: texSet.itemMap,
             bumpMap: texSet.itemBumpMap,
-            bumpScale: 0.018,
-            roughness: 0.92,
+            bumpScale: 0.036,
+            roughness: 0.88,
             metalness: 0.0,
-            sheen: 0.12,
+            sheen: 0.32,
             sheenRoughness: 0.85,
             sheenColor: new THREE.Color(0xc5db42),
             envMapIntensity: 0.28,
@@ -1037,9 +1044,11 @@ export class SceneRenderer {
     return { meta, object: mesh, swappableMesh: mesh };
   }
 
-  applyTheme(theme: ThemeSpec, bodyMeta: BodyMeta[]): void {
+  applyTheme(theme: ThemeSpec, physics: PhysicsWorld): void {
     this.currentTheme = theme;
     this.recomputeBounds();
+    physics.resizeBounds(this.bounds);
+    const bodyMeta = physics.spawnForTheme(theme);
 
     this.scene.background = new THREE.Color(theme.floorBaseColor);
     this.scene.environment = this.envBank.get(theme.envPreset);
@@ -1070,14 +1079,16 @@ export class SceneRenderer {
     this.rimLight.intensity = theme.rimLightIntensity;
 
     this.renderer.toneMappingExposure = theme.exposure;
-    this.bloomPass.strength = theme.bloomStrength;
-    this.bloomPass.radius = theme.bloomRadius;
-    this.bloomPass.threshold = theme.bloomThreshold;
+    if (this.bloomPass) {
+      this.bloomPass.strength = theme.bloomStrength;
+      this.bloomPass.radius = theme.bloomRadius;
+      this.bloomPass.threshold = theme.bloomThreshold;
+    }
 
     const aspect = this.width / Math.max(1, this.height);
     const texSet = this.texBank.get(theme.id, aspect);
-    const fullW = (this.bounds.halfW + 0.02) * 2;
-    const fullH = (this.bounds.halfH + 0.02) * 2;
+    const fullW = this.bounds.halfW * 2;
+    const fullH = this.bounds.halfH * 2;
     const baseSize = Math.min(fullW, fullH) * theme.sizeFactor;
 
     const useSphereRayShadow = theme.shapeKind === 'sphere' || theme.shapeKind === 'porcelain';
@@ -1171,6 +1182,7 @@ export class SceneRenderer {
     dtSec: number,
     timeSec: number,
     recoil: { x: number; y: number; z: number } = { x: 0, y: 0, z: 0 },
+    view?: ViewLight,
   ): void {
     const bodies = physics.bodies;
     const metas = physics.meta;
@@ -1226,12 +1238,31 @@ export class SceneRenderer {
     this.parallax.x = this.smoothGUnit.x * 0.28;
     this.parallax.y = this.smoothGUnit.y * 0.24;
 
+    const headX = view?.x ?? 0;
+    const headY = view?.y ?? 0;
+    const near = view?.near ?? 0;
+    const bias = view?.balance ?? 0;
     this.camera.position.set(
-      this.parallax.x + recoil.x,
-      this.parallax.y + recoil.y,
-      this.cameraBaseZ + recoil.z,
+      this.parallax.x + recoil.x + headX * 2.6,
+      this.parallax.y + recoil.y + headY * 2.2,
+      this.cameraBaseZ + recoil.z - near * 1.5,
     );
-    this.camera.lookAt(0, 0, -this.bounds.depth * 0.25);
+    if (view) {
+      // Off-axis projection keeps the glass plane fixed. Objects behind it
+      // shift with depth, and their material reflections follow the eye.
+      const eye = this.camera.position;
+      this.camera.zoom = eye.z / this.cameraBaseZ;
+      this.camera.updateProjectionMatrix();
+      const projection = this.camera.projectionMatrix;
+      projection.elements[8] = -projection.elements[0] * eye.x / eye.z;
+      projection.elements[9] = -projection.elements[5] * eye.y / eye.z;
+      this.camera.projectionMatrixInverse.copy(projection).invert();
+      this.renderer.toneMappingExposure = this.currentTheme.exposure * view.exposure;
+      this.fillLight.intensity = this.currentTheme.fillLightIntensity * (1 + near * .20 + bias * .23);
+      this.rimLight.intensity = this.currentTheme.rimLightIntensity * (1 - bias * .16);
+    } else {
+      this.camera.lookAt(0, 0, -this.bounds.depth * 0.25);
+    }
 
     // True world-locked studio lighting: real-world UP = -gravityUnit.
     // As phone tilts in any 360° direction, ceiling key light, rim light, fill light,
@@ -1246,6 +1277,9 @@ export class SceneRenderer {
 
     // Rotate 3-point light rig with world orientation while keeping key light in front of tray floor
     this.tmpKeyDir.copy(ROOM_KEY_DIR).applyQuaternion(this.tmpQuat);
+    // Keep the main source anchored to the room. Measured left/right light
+    // imbalance steers it slightly, while the bounce follows the viewer.
+    this.tmpKeyDir.x += bias * .22;
     if (this.tmpKeyDir.z < 0.34) {
       this.tmpKeyDir.z = 0.34;
     }
@@ -1253,12 +1287,16 @@ export class SceneRenderer {
     this.lastKeyDir.copy(this.tmpKeyDir);
 
     this.tmpFillDir.copy(ROOM_FILL_DIR).applyQuaternion(this.tmpQuat);
+    this.tmpFillDir.x += headX * .5;
+    this.tmpFillDir.y += headY * .45;
     if (this.tmpFillDir.z < 0.18) {
       this.tmpFillDir.z = 0.18;
     }
     this.tmpFillDir.normalize();
 
     this.tmpRimDir.copy(ROOM_RIM_DIR).applyQuaternion(this.tmpQuat);
+    this.tmpRimDir.x -= headX * .24;
+    this.tmpRimDir.y -= headY * .22;
     if (this.tmpRimDir.z < 0.16) {
       this.tmpRimDir.z = 0.16;
     }
@@ -1309,7 +1347,8 @@ export class SceneRenderer {
       slot.sprite.scale.set(sc, sc, 1);
     }
 
-    this.composer.render();
+    if (this.composer) this.composer.render();
+    else this.renderer.render(this.scene, this.camera);
   }
 
   dispose(): void {
@@ -1317,7 +1356,7 @@ export class SceneRenderer {
     this.clearBox();
     this.envBank.dispose();
     this.texBank.dispose();
-    this.composer.dispose();
+    this.composer?.dispose();
     this.renderer.dispose();
   }
 }

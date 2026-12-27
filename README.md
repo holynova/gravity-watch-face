@@ -10,6 +10,8 @@
 
 碰撞音效取自 Kenney Impact Sounds 和 Meta Open Sound（CC0）。可用 [钻石库](https://gravity-watch-face.xiaosang.cc/?theme=diamonds) 等场景链接直接打开对应场景。
 
+[Android 版](android/README.md) 可离线运行。打开右上角设置里的「视角光照」，允许使用前置摄像头后，轻轻移动头部就能看到视差和反光变化。
+
 ## 本地运行
 
 ```sh

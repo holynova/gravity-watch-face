@@ -1,6 +1,6 @@
 import * as CANNON from 'cannon-es';
-import { CollisionHapticEvent, MotionMetrics } from '../audio/HapticsEngine';
-import { FragileSpec, MaterialTag, ShardKind, ThemeId, ThemeSpec } from '../themes/types';
+import type { CollisionHapticEvent, MotionMetrics } from '../audio/HapticsEngine';
+import type { FragileSpec, MaterialTag, ShardKind, ThemeId, ThemeSpec } from '../themes/types';
 
 export type BodyRole = 'intact' | 'shard' | 'cap';
 
@@ -42,11 +42,37 @@ interface PendingImpact {
   impact: number;
 }
 
+function normalLoad(pos: number, extent: number, r: number, acc: number): number {
+  return extent - Math.sign(acc) * pos < r * 1.025 ? Math.abs(acc) : 0;
+}
+
 const MAX_ACTIVE_SHARDS = 28;
 const TMP_LOCAL_UP = new CANNON.Vec3(0, 1, 0);
 const TMP_WORLD_UP = new CANNON.Vec3();
 const TMP_TORQUE = new CANNON.Vec3();
 const TMP_TARGET_UP = new CANNON.Vec3();
+
+const STEP = 1 / 240;
+const TENNIS_DIAMETER_M = 0.067;
+
+class ImpactSolver extends CANNON.GSSolver {
+  override solve(dt: number, world: CANNON.World): number {
+    // Suppress tiny repeated rebounds in resting stacks. Cannon refreshes
+    // each contact's material coefficients on every narrow-phase pass.
+    for (const contact of world.contacts) {
+      const speed = contact.getImpactVelocityAlongNormal();
+      contact.restitution *= Math.min(1, Math.max(0, (speed - 0.5) / 1.4));
+      // For a fast ball rebound, solve for the outgoing normal velocity.
+      // Adding penetration bias here would give extra energy to late hits.
+      if (speed > 1.9 && contact.restitution > 0.4 &&
+          (contact.si instanceof CANNON.Sphere || contact.sj instanceof CANNON.Sphere)) {
+        contact.a = 0;
+        contact.b = 1;
+      }
+    }
+    return super.solve(dt, world);
+  }
+}
 
 export class PhysicsWorld {
   readonly world: CANNON.World;
@@ -73,7 +99,8 @@ export class PhysicsWorld {
   private readonly pendingImpacts: PendingImpact[] = [];
 
   private pointerActive = false;
-  private lastPointerPos = new CANNON.Vec3();
+  private readonly pointerTarget = new CANNON.Vec3();
+  private accumulated = 0;
   private bounds: BoundsSize;
   private lastImpactEmitMs = 0;
   private nextBodyId = 1;
@@ -100,6 +127,7 @@ export class PhysicsWorld {
 
     this.world = new CANNON.World({
       gravity: new CANNON.Vec3(0, -28.0, -22.5),
+      solver: new ImpactSolver(),
     });
     this.world.broadphase = new CANNON.SAPBroadphase(this.world);
     this.world.allowSleep = false;
@@ -285,7 +313,10 @@ export class PhysicsWorld {
       }
     }
 
-    if (theme.id === 'bearings') {
+    if (theme.id === 'tennis') {
+      // Keep all balls at the calibrated diameter and mass.
+      scale = 1;
+    } else if (theme.id === 'bearings') {
       const isLarge = index % 4 === 0;
       scale = isLarge ? 1.26 : 0.68;
       massMul = isLarge ? 2.0 : 0.32;
@@ -350,6 +381,14 @@ export class PhysicsWorld {
       halfExtents = [r * 0.95, r * 1.12, r * 0.95];
     } else {
       body.addShape(new CANNON.Sphere(r));
+      // Cannon uses box inertia by default. Distinguish a solid ball,
+      // the thick rubber shell of a tennis ball, and inflated thin shells.
+      const factor = theme.id === 'tennis' ? 0.6 :
+        theme.id === 'basketball' || theme.id === 'soccer' ? 2 / 3 : 2 / 5;
+      const inertia = factor * body.mass * r * r;
+      body.inertia.set(inertia, inertia, inertia);
+      body.invInertia.set(1 / inertia, 1 / inertia, 1 / inertia);
+      body.updateInertiaWorld(true);
       halfExtents = [r, r, r];
     }
 
@@ -394,6 +433,8 @@ export class PhysicsWorld {
     this.pendingImpacts.length = 0;
 
     this.activeTheme = theme;
+    this.accumulated = 0;
+    this.setPointerPusher(false);
     this.itemItemContact.friction = theme.friction;
     this.itemItemContact.restitution = theme.restitution;
     this.itemFloorContact.friction = theme.floorFriction;
@@ -666,10 +707,15 @@ export class PhysicsWorld {
     return count;
   }
 
-  setGravity(gx: number, gy: number, gz: number): void {
+  private get unitsPerMeter(): number {
+    return this.activeTheme?.id === 'tennis' ? 2 * this.refBaseSize / TENNIS_DIAMETER_M : 36 / 9.80665;
+  }
+
+  setGravitySI(gx: number, gy: number, gz: number): void {
     const mult = this.activeTheme?.gravityMultiplier ?? 1;
     const zScale = this.activeTheme?.zGravityScale ?? 1;
     this.world.gravity.set(gx * mult, gy * mult, gz * zScale);
+    this.world.gravity.scale(this.unitsPerMeter, this.world.gravity);
   }
 
   applyShakeImpulse(strength = 1.0): void {
@@ -698,19 +744,21 @@ export class PhysicsWorld {
       return;
     }
 
-    const nextPos = new CANNON.Vec3(x, y, z);
+    this.pointerTarget.set(x, y, z);
     if (!this.pointerActive) {
       this.pointerActive = true;
       this.pointerBody.collisionResponse = true;
-      this.pointerBody.position.copy(nextPos);
-      this.pointerBody.velocity.set(0, 0, 0);
-    } else {
-      const vx = Math.max(-20, Math.min(20, (nextPos.x - this.lastPointerPos.x) * 42));
-      const vy = Math.max(-20, Math.min(20, (nextPos.y - this.lastPointerPos.y) * 42));
-      this.pointerBody.position.copy(nextPos);
-      this.pointerBody.velocity.set(vx, vy, 0);
+      this.pointerBody.position.copy(this.pointerTarget);
+      this.pointerBody.aabbNeedsUpdate = true;
     }
-    this.lastPointerPos.copy(nextPos);
+  }
+
+  private movePointer(dt: number): void {
+    if (!this.pointerActive) return;
+    const { velocity, position } = this.pointerBody;
+    this.pointerTarget.vsub(position, velocity);
+    const distance = velocity.length();
+    if (distance > 0) velocity.scale(Math.min(1 / dt, 24 / distance), velocity);
   }
 
   getMotionMetrics(): MotionMetrics {
@@ -751,10 +799,9 @@ export class PhysicsWorld {
     const theme = this.activeTheme;
     if (!theme) return;
 
-    const floorZ = -this.bounds.depth * 0.5;
-    const normalAcc = Math.max(0, -this.world.gravity.z);
+    const g = this.world.gravity;
     const muRollBase = theme.rollingResistance;
-    const airDragBase = theme.airDrag;
+    const airDragBase = theme.id === 'tennis' ? theme.airDrag / this.unitsPerMeter : theme.airDrag;
     const buoyancyTorque = theme.buoyancyTorque ?? 0;
 
     // For buoyant balloons, compute direction pointing along buoyancy (which is the active world gravity direction)
@@ -782,7 +829,7 @@ export class PhysicsWorld {
       else if (m.materialTag === 'wood') airDrag = 0.012;
       else if (m.materialTag === 'stone') airDrag = 0.003;
 
-      if (airDrag > 0.0005) {
+      if (airDrag > 0) {
         const vx = b.velocity.x;
         const vy = b.velocity.y;
         const vz = b.velocity.z;
@@ -796,29 +843,27 @@ export class PhysicsWorld {
         }
       }
 
-      // 2) Physically-modeled surface rolling resistance when in contact with floor
-      if (muRollBase > 0 && normalAcc > 0.2) {
-        const distAboveFloor = b.position.z - m.halfExtents[2] - floorZ;
-        if (distAboveFloor < 0.09) {
-          let muRoll = muRollBase;
-          if (m.materialTag === 'paper') muRoll = 0.14;
-          else if (m.materialTag === 'wood') muRoll = 0.045;
-          else if (m.materialTag === 'stone') muRoll = 0.055;
-
-          const wx = b.angularVelocity.x;
-          const wy = b.angularVelocity.y;
-          const wz = b.angularVelocity.z;
-          const wXY = Math.hypot(wx, wy);
-
-          // Rolling torque τ_r = -μ_r * N * R opposing rolling axes (X, Y) + gentle spin friction (Z)
-          if (wXY > 0.02) {
-            const damp = Math.exp(-muRoll * (normalAcc / 9.8) * 1.65 * dt);
-            b.angularVelocity.x *= damp;
-            b.angularVelocity.y *= damp;
-          }
-          if (Math.abs(wz) > 0.02) {
-            const spinDamp = Math.exp(-muRoll * (normalAcc / 9.8) * 1.15 * dt);
-            b.angularVelocity.z *= spinDamp;
+      // Rolling resistance opposes rotation only against loaded surfaces.
+      if (muRollBase > 0) {
+        const mu = m.materialTag === 'paper' ? 0.14 : m.materialTag === 'wood' ? 0.045 :
+          m.materialTag === 'stone' ? 0.055 : muRollBase;
+        const p = b.position, w = b.angularVelocity;
+        const [rx, ry, rz] = m.halfExtents;
+        const ax = normalLoad(p.x, this.bounds.halfW, rx, g.x);
+        const ay = normalLoad(p.y, this.bounds.halfH, ry, g.y);
+        const az = normalLoad(p.z, this.bounds.depth / 2, rz, g.z);
+        if (ax + ay + az > 0) {
+          if (m.kind === 'sphere') {
+            // τ = μ N r. Clamp the impulse so friction cannot reverse spin.
+            const k = mu * b.mass * rx * b.invInertia.x * dt;
+            const dx = k * ax / Math.max(1e-6, Math.hypot(w.y, w.z));
+            const dy = k * ay / Math.max(1e-6, Math.hypot(w.x, w.z));
+            const dz = k * az / Math.max(1e-6, Math.hypot(w.x, w.y));
+            w.x *= Math.max(0, 1 - dy - dz - k * ax * 0.1 / Math.max(1e-6, Math.abs(w.x)));
+            w.y *= Math.max(0, 1 - dx - dz - k * ay * 0.1 / Math.max(1e-6, Math.abs(w.y)));
+            w.z *= Math.max(0, 1 - dx - dy - k * az * 0.1 / Math.max(1e-6, Math.abs(w.z)));
+          } else {
+            w.scale(Math.exp(-mu * (ax + ay + az) * 0.16 * dt), w);
           }
         }
       }
@@ -835,14 +880,17 @@ export class PhysicsWorld {
   }
 
   step(dtSeconds: number): void {
-    const dt = Math.min(0.05, Math.max(0.001, dtSeconds));
-    const decay = Math.exp(-10 * dt);
-    for (const m of this.meta) {
-      if (m.squash > 0.001) m.squash *= decay;
-      else m.squash = 0;
+    this.accumulated += Math.min(0.125, Math.max(0, dtSeconds));
+    // Cannon clears forces after each step, including catch-up steps.
+    while (this.accumulated + 1e-10 >= STEP) {
+      for (const m of this.meta) {
+        m.squash = m.squash > 0.001 ? m.squash * Math.exp(-10 * STEP) : 0;
+      }
+      this.movePointer(STEP);
+      this.applyRealisticForces(STEP);
+      this.world.step(STEP);
+      this.accumulated -= STEP;
     }
-    this.applyRealisticForces(dt);
-    this.world.step(1 / 120, dt, 8);
     this.processPendingEvents(performance.now());
   }
 }

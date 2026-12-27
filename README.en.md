@@ -10,6 +10,8 @@ On desktop, use the arrow keys or WASD to steer gravity. Press `[` and `]` to sw
 
 Collision sounds come from Kenney Impact Sounds and Meta Open Sound (CC0). Direct links like [Diamonds](https://gravity-watch-face.xiaosang.cc/?theme=diamonds) still open the selected scene.
 
+The [Android app](android/README.md) works offline. In settings, turn on 视角光照 and grant front camera access to see parallax and reflections respond to head movement.
+
 ## Run locally
 
 ```sh
