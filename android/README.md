@@ -1,6 +1,6 @@
 # Gravity Watch 安卓版 1.0.0
 
-将 `android/releases/GravityWatch-1.0.0.apk` 传到手机并打开。首次安装时，Android 可能需要你允许当前文件管理器安装应用。需要 Android 8.0 或更高版本、支持 OpenGL ES 3.0 的设备及支持 WebGL 2 的 Android System WebView。安装包仅在本地生成。
+在手机浏览器里打开[安卓版介绍页](https://gravity-watch-face.xiaosang.cc/android/)，[下载 APK](https://gravity-watch-face.xiaosang.cc/android/GravityWatch-1.0.0.apk) 后打开。可用 [SHA-256 文件](https://gravity-watch-face.xiaosang.cc/android/GravityWatch-1.0.0.apk.sha256) 校验。首次安装时，Android 可能需要你允许当前文件管理器安装应用。需要 Android 8.0 或更高版本、支持 OpenGL ES 3.0 的设备及支持 WebGL 2 的 Android System WebView。
 
 <img src="docs/tennis.png" width="235" alt="网球场首页"> <img src="docs/tracking.png" width="235" alt="允许前摄并检测到脸"> <img src="docs/paused.png" width="235" alt="切到后台返回后，视角光照保持关闭">
 
@@ -37,7 +37,7 @@ android/release.sh
 adb install -r android/releases/GravityWatch-1.0.0.apk
 ```
 
-本机已有签名身份，保存在仓库外的 `~/.android/gravity-watch/`，请将该目录加密备份。迁移机器时恢复同一套文件，也可通过 GRAVITY_SIGNING_DIR 指定位置。仅首次创建新应用身份时用 `android/release.sh --init-key`。后续升级保留签名，递增 app/build.gradle 的 versionCode 和 gradle.properties 的 gravityVersion。依赖已缓存时可用 `android/release.sh --offline`。
+签名身份保存在仓库外的 `~/.android/gravity-watch/`，请将该目录加密备份。迁移机器时恢复同一套文件，也可通过 GRAVITY_SIGNING_DIR 指定位置。仅首次创建新应用身份时用 `android/release.sh --init-key`。后续升级保留签名，递增 app/build.gradle 的 versionCode 和 gradle.properties 的 gravityVersion。依赖已缓存时可用 `android/release.sh --offline`。
 
 ## 验证记录
 
@@ -57,3 +57,4 @@ adb install -r android/releases/GravityWatch-1.0.0.apk
 - 成品在 `android/releases/`，包含 APK 和同名 SHA-256 文件。签名身份不属于缓存。
 - `android/app/build/`、`android/.gradle/` 和 `dist/` 为构建输出或缓存。运行上述构建和签名命令可重建。
 - `.audit/android-v1/` 保存本次测试输入、构建日志、调试脚本和原始截图。使用只读模拟器、上面的测试照片作为前摄输入，重复授权、切换、退后台及重启步骤可生成新记录。用 `adb exec-out screencap -p` 保存截图。原始时间戳和历史日志无法完全复现。
+- 公开安装包与校验文件在 `public/android/`。更新时复制签名后的同名文件并同步修改 `index.html`（本目录）、`../public/_headers`、下载信息及文档。安卓离线构建只复制音效、图标和 manifest，不包含介绍页与安装包。

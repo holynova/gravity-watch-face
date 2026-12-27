@@ -1,6 +1,6 @@
 {
   "name": "gravity-watch-face",
-  "version": "1.3.0",
+  "version": "1.4.0",
   "private": true,
   "type": "module",
   "description": "Mobile-first 3D physics interactive watch face powered by device motion sensors, Three.js PBR, and cannon-es.",
